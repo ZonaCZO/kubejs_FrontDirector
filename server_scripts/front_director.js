@@ -173,6 +173,7 @@ var fdSettlementCivilians = {}
 var fdOps = { liberated: {}, protection: {}, garrisons: {}, alerts: {} }
 var fdOpsDirty = false
 var fdMapConfigWarning = ''
+var fdNextRearAirRaid = 0
 function fdZoneSize() { return Number(fdConfig.frontZoneSize || 64) }
 function fdMajorX(x) { return Math.floor(x / Number(fdConfig.sectorSize)) }
 function fdMajorZ(z) { return Math.floor(z / Number(fdConfig.sectorSize)) }
@@ -282,6 +283,8 @@ function fdLoadConfig(server) {
   })
   var optionalNumericRules={siegeMortarMinimum:[0,4],settlementCivilianMinimum:[1,64],
     backgroundSectorsPerCycle:[0,16],rememberedDefenceMinimum:[1,64],assaultHandoffControl:[1,95],spearheadSlotsPerCycle:[0,32],
+    rapidAdvancePaceThreshold:[100,400],rapidAdvanceSectorMultiplier:[1,8],rapidAdvanceSpearheadSlots:[1,32],
+    rapidUnopposedControlGain:[1,100],
     sweepSquadMinimumSize:[0,12],sweepControlGainPerCheck:[0,10],
     breakthroughPreparationMinutes:[0.25,30],breakthroughAssaultMinutes:[1,60],
     breakthroughCooldownMinutes:[1,240],breakthroughMaxDepth:[1,8],breakthroughLossLimit:[1,128],
@@ -292,7 +295,14 @@ function fdLoadConfig(server) {
     aiCommandRadiusBlocks:[64,768],aiCommandIntervalTicks:[20,200],aiBatchSize:[1,64],
     aiAdvanceSpeed:[0.5,2],aiRallyEdgeFraction:[0.1,0.45],
     ciwsChancePerUnit:[0,1],ciwsMinimumControl:[0,100],ciwsMaxPerMajorSector:[0,8],
-    ciwsAircraftDamageMultiplier:[1,5],heavyArmorVehicleDamageMultiplier:[1,5],mortarVehicleDamageMultiplier:[1,5]}
+    ciwsAircraftDamageMultiplier:[1,5],heavyArmorVehicleDamageMultiplier:[1,5],mortarVehicleDamageMultiplier:[1,5],
+    frontlineMinimumRobots:[0,32],frontlineReservePerAlert:[0,8],resistanceAlertMaximum:[0,8],resistanceAlertDecayMinutes:[1,120],
+    reactionMobilizeAlert:[1,8],reactionCounterattackAlert:[1,8],reactionMaximumUnits:[0,24],reactionRearReserve:[0,12],reactionDurationMinutes:[1,60],
+    rearAirRaidIntervalMinutes:[1,120],rearAirRaidChance:[0,1],rearAirRaidMaximumAircraft:[0,4],
+    rearAirRaidMinimumFrontDistance:[1,16],rearAirRaidMaximumFrontDistance:[1,32],scoutDesignationRange:[16,512],
+    scoutIntelSeconds:[5,180],mortarDroneCorrectionRange:[32,512],vehicleDetectionRange:[16,512],
+    vehicleResponseDelayMinimumSeconds:[5,600],vehicleResponseDelayMaximumSeconds:[5,900],vehicleThreatMemoryMinutes:[1,60],
+    vehicleResponseHeavyPerZone:[0,4],vehicleResponseHeavyPerMajorSector:[0,8],vehicleResponseCiwsPerZone:[0,4],vehicleResponseCiwsPerMajorSector:[0,8]}
   Object.keys(optionalNumericRules).forEach(name=>{
     if(fdConfig[name]==null)return
     var value=Number(fdConfig[name]),range=optionalNumericRules[name]
@@ -349,6 +359,9 @@ function fdOpsLoad(server) {
   if (!fdOps.protection) fdOps.protection = {}
   if (!fdOps.garrisons) fdOps.garrisons = {}
   if (!fdOps.alerts) fdOps.alerts = {}
+  if (!fdOps.alertUpdated) fdOps.alertUpdated = {}
+  if (!fdOps.breaches) fdOps.breaches = {}
+  if (!fdOps.vehicleThreats) fdOps.vehicleThreats = {}
   if (!fdOps.breakthrough) fdOps.breakthrough = null
   if (!fdOps.breakthroughCooldownUntil) fdOps.breakthroughCooldownUntil = 0
   if(!migrated) {
@@ -657,6 +670,10 @@ function fdAssaultHandoffControl() {
   return Math.max(1,Math.min(95,fdOptionNumber('assaultHandoffControl',25)))
 }
 
+function fdRapidAdvance(server) {
+  return fdWarPace(server)>=fdOptionNumber('rapidAdvancePaceThreshold',400)
+}
+
 function fdRememberedResistance(server,sx,sz) {
   fwLoad(server)
   var defence=fwData.defence[fdKey(sx,sz)] || {}
@@ -798,10 +815,16 @@ function fdStrategicExpansion(server) {
     if(fdControl(candidates[c].sx,candidates[c].sz)<fdAssaultHandoffControl())spearheads.push(candidates[c])
     else consolidation.push(candidates[c])
   }
-  var spearheadSlots=Math.max(0,Math.floor(fdOptionNumber('spearheadSlotsPerCycle',1)))
+  var rapidAdvance=fdRapidAdvance(server)
+  var spearheadSlots=Math.max(0,Math.floor(fdOptionNumber(rapidAdvance?'rapidAdvanceSpearheadSlots':'spearheadSlotsPerCycle',rapidAdvance?4:1)))
   candidates=spearheads.slice(0,spearheadSlots).concat(consolidation).concat(spearheads.slice(spearheadSlots))
   var advanceLimit=Math.max(0,Math.floor(Number(fdConfig.sectorsAdvancedPerCycle)))
   var backgroundLimit=Math.max(0,Math.floor(fdOptionNumber('backgroundSectorsPerCycle',fdConfig.sectorsAdvancedPerCycle)))
+  if(rapidAdvance) {
+    var rapidMultiplier=Math.max(1,fdOptionNumber('rapidAdvanceSectorMultiplier',4))
+    advanceLimit=Math.max(advanceLimit,Math.floor(advanceLimit*rapidMultiplier))
+    backgroundLimit=Math.max(backgroundLimit,Math.floor(backgroundLimit*rapidMultiplier))
+  }
   var backgroundUsed=0
   var advanced=0
   // Keep looking until the configured number of sectors actually advanced.
@@ -819,19 +842,24 @@ function fdStrategicExpansion(server) {
     var crossingChance=terrain.crossingChance==null?fdOptionNumber('riverExpansionFactor',0.2):Number(terrain.crossingChance)
     if(breakthroughTarget)crossingChance=Math.min(1,crossingChance*fdOptionNumber('breakthroughRiverChanceMultiplier',2))
     if (terrain.name === 'река' && fdControl(candidate.sx,candidate.sz)<=0 && Math.random()>=crossingChance) continue
-    var strategicGain = Math.max(1, Math.round(Number(fdConfig.expansionControlGain) *
-      fdStrength(candidate.sx, candidate.sz) * terrain.factor))
-    if(breakthroughTarget)strategicGain=Math.max(1,Math.round(strategicGain*fdBreakthroughSettings(breakthrough.strength).gainMultiplier))
     var candidateKey = fdKey(candidate.sx, candidate.sz)
     var garrison = fdOps.garrisons[fdMajorKey(candidate.sx,candidate.sz)]
+    var missionBlocked=fwMissionEffect(server,candidateKey,'headquarters') || fwMissionEffect(server,candidateKey,'depot')
+    if(missionBlocked)continue
+    var strategicGain = Math.max(1, Math.round(Number(fdConfig.expansionControlGain) *
+      fdStrength(candidate.sx, candidate.sz) * terrain.factor))
+    var unopposed=(!garrison || Number(garrison.strength)<=0) && !candidate.resistance.garrison && Number(candidate.resistance.strength)<=0
+    if(rapidAdvance && unopposed)
+      strategicGain=Math.max(strategicGain,Math.round(fdOptionNumber('rapidUnopposedControlGain',100)*terrain.factor))
+    if(breakthroughTarget)strategicGain=Math.max(1,Math.round(strategicGain*fdBreakthroughSettings(breakthrough.strength).gainMultiplier))
     if (garrison && Number(garrison.strength) > 0) {
       strategicGain -= Number(garrison.strength) * fdOptionNumber('garrisonDefensePerSoldier', 3)
-      fdOps.alerts[candidateKey] = Math.min(4, Number(fdOps.alerts[candidateKey] || 0) + 1)
+      fdOps.alerts[candidateKey] = Math.min(fdOptionNumber('resistanceAlertMaximum',4), Number(fdOps.alerts[candidateKey] || 0) + 1)
+      fdOps.alertUpdated[candidateKey] = fdGameTime(server)
       fdOpsDirty = true
       if (strategicGain <= 0) continue
     }
-    if (fwMissionEffect(server,candidateKey,'headquarters') || fwMissionEffect(server,candidateKey,'depot')) continue
-    if(candidate.background && candidate.resistance.strength>0)strategicGain-=candidate.resistance.strength*fdOptionNumber('garrisonDefensePerSoldier',3)
+    if(candidate.resistance.strength>0)strategicGain-=candidate.resistance.strength*fdOptionNumber('garrisonDefensePerSoldier',3)
     if(strategicGain<=0)continue
     var oldControl=fdControl(candidate.sx,candidate.sz)
     fdSetControl(candidate.sx, candidate.sz,fdControl(candidate.sx, candidate.sz) + strategicGain)
@@ -883,6 +911,87 @@ function fdDefenderCount(server, sx, sz) {
     total += fdCount(server, `@e[type=${fdConfig.alliedEntities[i]},${box}]`)
   }
   return total
+}
+
+function fdResistanceAlert(sx,sz) {
+  return Math.max(0,Math.min(fdOptionNumber('resistanceAlertMaximum',4),Number(fdOps.alerts[fdKey(sx,sz)] || 0)))
+}
+
+function fdRaiseResistance(server,sx,sz,amount) {
+  var key=fdKey(sx,sz),maximum=fdOptionNumber('resistanceAlertMaximum',4)
+  fdOps.alerts[key]=Math.min(maximum,fdResistanceAlert(sx,sz)+Math.max(1,Number(amount || 1)))
+  fdOps.alertUpdated[key]=fdGameTime(server)
+  fdOpsDirty=true
+}
+
+function fdDecayResistance(server,sx,sz) {
+  var key=fdKey(sx,sz),alert=fdResistanceAlert(sx,sz)
+  if(alert<=0)return
+  var now=fdGameTime(server),delay=fdOptionNumber('resistanceAlertDecayMinutes',8)*1200
+  if(now-Number(fdOps.alertUpdated[key] || 0)<delay)return
+  fdOps.alerts[key]=Math.max(0,alert-1)
+  fdOps.alertUpdated[key]=now
+  fdOpsDirty=true
+}
+
+function fdBreach(server,sx,sz) {
+  var key=fdKey(sx,sz),breach=fdOps.breaches[key]
+  if(!breach)return null
+  if(Number(breach.expires || 0)<=fdGameTime(server)){delete fdOps.breaches[key];fdOpsDirty=true;return null}
+  return breach
+}
+
+function fdSetRobotRole(robot,from,to) {
+  try {if(from)robot.removeTag('fd_role_'+from);robot.addTag('fd_role_'+to)}catch(ignored){}
+}
+
+function fdMobilizeReaction(server,sx,sz) {
+  var alert=fdResistanceAlert(sx,sz)
+  if(alert<fdOptionNumber('reactionMobilizeAlert',3))return
+  var now=fdGameTime(server),key=fdKey(sx,sz),expires=now+fdOptionNumber('reactionDurationMinutes',10)*1200
+  fdOps.breaches[key]={alert:alert,expires:expires}
+  fdOpsDirty=true
+  var maximum=Math.floor(fdOptionNumber('reactionMaximumUnits',8)),reserve=Math.floor(fdOptionNumber('reactionRearReserve',2))
+  var available={},selected=0
+  for(var c=0;c<fdTrackedRobots.length;c++) {
+    var counted=fdTrackedRobots[c]
+    if(!counted || !counted.isAlive() || fdRobotRole(counted)!=='gendarmerie')continue
+    var csx=fdSX(counted.x),csz=fdSZ(counted.z),distance=Math.abs(csx-sx)+Math.abs(csz-sz)
+    if(distance<1 || distance>2 || fdControl(csx,csz)<100)continue
+    var source=fdKey(csx,csz);available[source]=Number(available[source] || 0)+1
+  }
+  for(var i=0;i<fdTrackedRobots.length && selected<maximum;i++) {
+    var robot=fdTrackedRobots[i]
+    if(!robot || !robot.isAlive() || fdRobotRole(robot)!=='gendarmerie')continue
+    var rsx=fdSX(robot.x),rsz=fdSZ(robot.z),range=Math.abs(rsx-sx)+Math.abs(rsz-sz),sourceKey=fdKey(rsx,rsz)
+    if(range<1 || range>2 || Number(available[sourceKey] || 0)<=reserve)continue
+    available[sourceKey]--
+    fdSetRobotRole(robot,'gendarmerie','reaction')
+    try {
+      robot.persistentData.putInt('fd_reaction_sx',sx)
+      robot.persistentData.putInt('fd_reaction_sz',sz)
+      robot.persistentData.putLong('fd_reaction_expires',expires)
+    } catch(ignored) {}
+    selected++
+  }
+}
+
+function fdReactionDestination(server,level,robot) {
+  var sx=0,sz=0,expires=0
+  try {
+    sx=Number(robot.persistentData.getInt('fd_reaction_sx'))
+    sz=Number(robot.persistentData.getInt('fd_reaction_sz'))
+    expires=Number(robot.persistentData.getLong('fd_reaction_expires'))
+  } catch(ignored) {return null}
+  if(expires<=fdGameTime(server) || fdBreach(server,sx,sz)==null) {
+    fdSetRobotRole(robot,'reaction','gendarmerie')
+    return fdPatrolDestination(level,robot,'gendarmerie')
+  }
+  var center=fdSectorCenter(sx,sz),spread=fdFormationOffset(robot,Math.max(3,Math.floor(fdZoneSize()/8)))
+  var x=Math.floor(center.x+spread),z=Math.floor(center.z-spread)
+  if(!level.getChunkSource().hasChunk(x>>4,z>>4))return null
+  var y=fdLoadedSurface(level,x,z)
+  return y==null?null:{x:x,y:y,z:z}
 }
 
 function fdIsRobot(entity) {
@@ -937,13 +1046,33 @@ function fdHasLineOfSight(observer, target) {
   return false
 }
 
-function fdRememberTarget(target) {
+function fdIsScoutDrone(entity) {
+  return fdArrayHas(fdConfig.scoutDroneEntities || ['crusty_chunks:scout'],fdEntityId(entity))
+}
+
+function fdRememberTarget(target,observer) {
+  var drone=observer!=null && fdIsScoutDrone(observer)
+  // A normal sighting must not immediately erase a still-current drone mark;
+  // otherwise mortars lose correction when any infantryman reports the target.
+  if(!drone && fdSharedIntel!=null && fdSharedIntel.drone && fdSharedIntel.expires>=fdCombatTick)return
   fdSharedIntel = {
     x: Math.round(target.x / FD_INTEL_GRID) * FD_INTEL_GRID,
     y: Math.round(target.y),
     z: Math.round(target.z / FD_INTEL_GRID) * FD_INTEL_GRID,
-    expires: fdCombatTick + FD_INTEL_TTL,
-    target: target
+    expires: fdCombatTick + (drone?Math.max(FD_INTEL_TTL,fdOptionNumber('scoutIntelSeconds',45)*20):FD_INTEL_TTL),
+    target: target,
+    drone: drone
+  }
+}
+
+function fdCorrectMortarsFromDrone(robots) {
+  if(fdSharedIntel==null || !fdSharedIntel.drone || fdSharedIntel.target==null || !fdSharedIntel.target.isAlive())return
+  var range=fdOptionNumber('mortarDroneCorrectionRange',256),limit=range*range
+  for(var i=0;i<robots.length;i++) {
+    var mortar=robots[i]
+    if(!mortar || !mortar.isAlive() || fdEntityId(mortar)!=='crusty_chunks:mortarer')continue
+    if(fdDistanceSq(mortar,fdSharedIntel.target)>limit)continue
+    try {mortar.setTarget(fdSharedIntel.target)}catch(ignored){}
   }
 }
 
@@ -970,6 +1099,7 @@ function fdRobotRole(robot) {
     if(tags.contains('fd_role_assault'))return 'assault'
     if(tags.contains('fd_role_sweep'))return 'sweep'
     if(tags.contains('fd_role_gendarmerie'))return 'gendarmerie'
+    if(tags.contains('fd_role_reaction'))return 'reaction'
     if(tags.contains('fd_role_air'))return 'air'
     if(tags.contains('fd_role_support'))return 'support'
   } catch(ignored) {}
@@ -1314,6 +1444,62 @@ function fdIsTrackedSbwVehicle(entity) {
   return fdArrayHas(fdSbwAircraftEntities(),id) || fdArrayHas(fdSbwArmoredEntities(),id)
 }
 
+function fdFriendlySbwVehicle(level,vehicle) {
+  try {if(vehicle.getTags().contains('front_friendly_vehicle'))return true}catch(ignored){}
+  var players=level.players
+  for(var i=0;i<players.size();i++)if(fdDistanceSq(players.get(i),vehicle)<=12*12)return true
+  return false
+}
+
+function fdRememberVehicleThreat(server,vehicle) {
+  var id=fdEntityId(vehicle),armor=fdArrayHas(fdSbwArmoredEntities(),id),air=fdArrayHas(fdSbwAircraftEntities(),id)
+  if(!armor && !air)return
+  var key=fdKey(fdSX(vehicle.x),fdSZ(vehicle.z)),now=fdGameTime(server),existing=fdOps.vehicleThreats[key]
+  var minimum=fdOptionNumber('vehicleResponseDelayMinimumSeconds',60)*20
+  var maximum=Math.max(minimum,fdOptionNumber('vehicleResponseDelayMaximumSeconds',180)*20)
+  if(!existing || Number(existing.expires || 0)<=now)
+    existing={armor:0,air:0,detectedAt:now,respondAt:now+minimum+Math.floor(Math.random()*(maximum-minimum+1))}
+  if(armor)existing.armor=Math.max(1,Number(existing.armor || 0))
+  if(air)existing.air=Math.max(1,Number(existing.air || 0))
+  existing.expires=now+fdOptionNumber('vehicleThreatMemoryMinutes',10)*1200
+  fdOps.vehicleThreats[key]=existing
+  fdOpsDirty=true
+}
+
+function fdDetectVehicleThreats(server,level,robots,vehicles) {
+  var normalRange=Math.min(64,fdOptionNumber('vehicleDetectionRange',128)),scoutRange=fdOptionNumber('vehicleDetectionRange',128)
+  for(var v=0;v<vehicles.length;v++) {
+    var vehicle=vehicles[v]
+    if(!vehicle || !vehicle.isAlive() || !fdFriendlySbwVehicle(level,vehicle))continue
+    for(var r=0;r<robots.length;r++) {
+      var observer=robots[r]
+      if(!observer || !observer.isAlive())continue
+      var range=fdIsScoutDrone(observer)?scoutRange:normalRange
+      if(fdDistanceSq(observer,vehicle)>range*range || !fdHasLineOfSight(observer,vehicle))continue
+      fdRememberVehicleThreat(server,vehicle)
+      break
+    }
+  }
+}
+
+function fdVehicleThreat(server,sx,sz) {
+  var key=fdKey(sx,sz),threat=fdOps.vehicleThreats[key]
+  if(!threat)return null
+  var now=fdGameTime(server)
+  if(Number(threat.expires || 0)<=now) {delete fdOps.vehicleThreats[key];fdOpsDirty=true;return null}
+  return Number(threat.respondAt || 0)<=now?threat:null
+}
+
+function fdCleanupTacticalMemory(server) {
+  var now=fdGameTime(server)
+  Object.keys(fdOps.breaches || {}).forEach(key=>{
+    if(Number(fdOps.breaches[key].expires || 0)<=now){delete fdOps.breaches[key];fdOpsDirty=true}
+  })
+  Object.keys(fdOps.vehicleThreats || {}).forEach(key=>{
+    if(Number(fdOps.vehicleThreats[key].expires || 0)<=now){delete fdOps.vehicleThreats[key];fdOpsDirty=true}
+  })
+}
+
 function fdVehicleAttacker(vehicle) {
   var attacker=null
   try {attacker=vehicle.getLastAttacker()}catch(ignored){}
@@ -1403,6 +1589,7 @@ function fdCombatNetwork(server) {
   }
 
   fdProcessVehicleDamage()
+  fdDetectVehicleThreats(server,level,fdTrackedRobots,fdTrackedVehicles)
 
   var robots = fdTrackedRobots
   var semSoldiers = fdTrackedSem
@@ -1420,14 +1607,15 @@ function fdCombatNetwork(server) {
     var acquiredTarget = null
     try { acquiredTarget = robot.getTarget() } catch (ignored) {}
     if (acquiredTarget != null && acquiredTarget.isAlive() && fdIsDefenderEntity(acquiredTarget)) {
-      fdRememberTarget(acquiredTarget)
+      fdRememberTarget(acquiredTarget,robot)
       continue
     }
 
     // SEM units are not players, so Stealth does not expose a player-visibility
     // value for them. Require close range and a real line of sight.
     var nearestSem = null
-    var nearestSemDistance = FD_SEM_DETECTION_RANGE_SQ
+    var detectionRange=fdIsScoutDrone(robot)?fdOptionNumber('scoutDesignationRange',192):Math.sqrt(FD_SEM_DETECTION_RANGE_SQ)
+    var nearestSemDistance = detectionRange*detectionRange
     for (var d = 0; d < semSoldiers.length; d++) {
       var semDistance = fdDistanceSq(robot, semSoldiers[d])
       if (semDistance < nearestSemDistance && fdHasLineOfSight(robot, semSoldiers[d])) {
@@ -1437,11 +1625,12 @@ function fdCombatNetwork(server) {
     }
     if (nearestSem != null) {
       try { robot.setTarget(nearestSem) } catch (ignored) {}
-      fdRememberTarget(nearestSem)
+      fdRememberTarget(nearestSem,robot)
     }
   }
 
   if (fdSharedIntel != null && fdSharedIntel.expires < fdCombatTick) fdSharedIntel = null
+  fdCorrectMortarsFromDrone(robots)
 
   // Unengaged robots respond to shared intel, otherwise they advance one sector.
   for (var a = 0; a < batch; a++) {
@@ -1453,7 +1642,7 @@ function fdCombatNetwork(server) {
     if (currentTarget != null && currentTarget.isAlive()) continue
 
     var movementRole=fdRobotRole(movingRobot)
-    if (fdSharedIntel != null && (movementRole==='assault' ||
+    if (fdSharedIntel != null && (movementRole==='assault' || movementRole==='reaction' ||
         (movementRole==='sweep' && fdSX(fdSharedIntel.x)===fdSX(movingRobot.x) && fdSZ(fdSharedIntel.z)===fdSZ(movingRobot.z)))) {
       try {
         // Radio only supplies an approximate search area. Each robot must then
@@ -1464,7 +1653,8 @@ function fdCombatNetwork(server) {
     }
 
     var destination=null
-    if(movementRole==='gendarmerie' || movementRole==='sweep') {
+    if(movementRole==='reaction')destination=fdReactionDestination(server,level,movingRobot)
+    else if(movementRole==='gendarmerie' || movementRole==='sweep') {
       if(!fdPatrolReady(movingRobot))continue
       destination=fdPatrolDestination(level,movingRobot,movementRole)
     } else destination=fdAdvanceDestination(level, movingRobot)
@@ -1610,6 +1800,43 @@ function fdActiveSectors(server, level) {
     }
   }
   return active
+}
+
+function fdDistanceToFront(sx,sz) {
+  var best=999999
+  Object.keys(fdState).forEach(key=>{
+    var pair=key.split(','),fx=Number(pair[0]),fz=Number(pair[1])
+    if(!fdIsFrontier(fx,fz) || fdControl(fx,fz)<=0)return
+    best=Math.min(best,Math.abs(fx-sx)+Math.abs(fz-sz))
+  })
+  return best
+}
+
+function fdRearAirRaidTick(server) {
+  if(fdConfig.rearAirRaidsEnabled===false)return
+  var now=fdGameTime(server)
+  if(fdNextRearAirRaid<=0)fdNextRearAirRaid=now+fdOptionNumber('rearAirRaidIntervalMinutes',12)*1200
+  if(now<fdNextRearAirRaid)return
+  fdNextRearAirRaid=now+fdOptionNumber('rearAirRaidIntervalMinutes',12)*1200
+  if(Math.random()>=fdOptionNumber('rearAirRaidChance',0.35))return
+  var level=fdWorld(server),active=fdActiveSectors(server,level),candidates=[]
+  var minimum=fdOptionNumber('rearAirRaidMinimumFrontDistance',2),maximum=fdOptionNumber('rearAirRaidMaximumFrontDistance',6)
+  Object.keys(active).forEach(key=>{
+    var sector=active[key],center=fdSectorCenter(sector.sx,sector.sz),distance=fdDistanceToFront(sector.sx,sector.sz)
+    if(fdControl(sector.sx,sector.sz)>=fdOptionNumber('spawnControlMinimum',20))return
+    if(fdInSafeZone(center.x,center.z) || distance<minimum || distance>maximum)return
+    if(fdSectorTerrain(level,sector.sx,sector.sz).ocean)return
+    candidates.push(sector)
+  })
+  if(candidates.length===0)return
+  var target=candidates[Math.floor(Math.random()*candidates.length)]
+  var existing=fdCount(server,`@e[tag=fd_robot,tag=fd_role_air,${fdSectorBox(target.sx,target.sz)}]`)
+  var maximumAircraft=Math.floor(fdOptionNumber('rearAirRaidMaximumAircraft',1))
+  if(existing>=maximumAircraft)return
+  var squad=fdNewSquadTag(server,'air')
+  for(var i=existing;i<maximumAircraft;i++)
+    fdSpawnRobot(server,level,target.sx,target.sz,null,fdRandomFrom(fdConfig.rearAirRaidEntities,fdRandomFrom(fdConfig.aircraftEntities,'crusty_chunks:hunter')),'air',squad)
+  fdTell(server,'Авиация противника замечена в тыловом районе '+fdKey(target.sx,target.sz)+'.','red')
 }
 
 function fdShowPlayerStatus(server, player) {
@@ -2127,6 +2354,9 @@ function fdUpdateLocalFront(server) {
     var updated = fdControl(activeSector.sx, activeSector.sz)
     if (updated < Number(fdConfig.spawnControlMinimum)) return
 
+    if(defenders>0)fdRaiseResistance(server,activeSector.sx,activeSector.sz,1)
+    else fdDecayResistance(server,activeSector.sx,activeSector.sz)
+
     var strength = fdStrength(activeSector.sx, activeSector.sz)
     var citySector = fdIsCitySector(level, activeSector.sx, activeSector.sz)
     var settlementSector = citySector || fdIsSettlementSector(level, activeSector.sx, activeSector.sz)
@@ -2148,6 +2378,20 @@ function fdUpdateLocalFront(server) {
     var missingOccupation=Math.max(0,roleMinimum-roleCount)
     var cityMultiplier = citySector ? fdOptionNumber('cityRobotMultiplier', 1.8) : 1.0
     var resistanceBonus = Math.min(Number(fdConfig.resistanceCap), defenders) * Number(fdConfig.extraRobotsPerDefender)
+    var resistanceAlert=fdResistanceAlert(activeSector.sx,activeSector.sz)
+    var alertReserve=frontSector?resistanceAlert*fdOptionNumber('frontlineReservePerAlert',2):0
+    var vehicleThreat=fdVehicleThreat(server,activeSector.sx,activeSector.sz)
+    var zoneBox=fdSectorBox(activeSector.sx,activeSector.sz)
+    var zoneHeavy=vehicleThreat?fdCountEntityTypes(server,fdHeavyArmorEntities(),zoneBox):0
+    var zoneCiws=vehicleThreat?fdCount(server,`@e[type=${String(fdConfig.ciwsEntity || 'crusty_chunks:ciws')},tag=fd_robot,${zoneBox}]`):0
+    var missingVehicleHeavy=vehicleThreat && Number(vehicleThreat.armor)>0 && !vehicleThreat.heavyResponded &&
+      zoneHeavy<fdOptionNumber('vehicleResponseHeavyPerZone',1) && parentHeavyCounts[parentKey]<fdOptionNumber('vehicleResponseHeavyPerMajorSector',3)
+    var missingVehicleCiws=vehicleThreat && Number(vehicleThreat.air)>0 && !vehicleThreat.ciwsResponded &&
+      zoneCiws<fdOptionNumber('vehicleResponseCiwsPerZone',1) && parentCiwsCounts[parentKey]<fdOptionNumber('vehicleResponseCiwsPerMajorSector',2)
+    var missingReactionHeavy=fdConfig.reactionHeavyAtMaximumAlert!==false && frontSector &&
+      resistanceAlert>=fdOptionNumber('reactionCounterattackAlert',4) && zoneHeavy<1 &&
+      parentHeavyCounts[parentKey]<fdOptionNumber('vehicleResponseHeavyPerMajorSector',3)
+    var missingAdaptiveSupport=(missingVehicleHeavy?1:0)+(missingVehicleCiws?1:0)+(missingReactionHeavy && !missingVehicleHeavy?1:0)
     var frontBaseCap = fdOptionNumber('frontRobotCapPerSector', fdConfig.baseRobotCapPerSector)
     var rearBaseCap = fdOptionNumber('rearGarrisonCapPerSector', 8)
     var selectedBaseCap = waveRole==='gendarmerie' ? rearBaseCap : frontBaseCap
@@ -2157,17 +2401,22 @@ function fdUpdateLocalFront(server) {
       selectedBaseCap*=phaseCapMultiplier
       absoluteCap+=breakthroughSettings.absoluteBonus
     }
-    var cap = Math.min(absoluteCap+missingSiegeMortars+missingOccupation,
+    var frontlineDeficit=frontSector?Math.max(0,
+      fdOptionNumber('frontlineMinimumRobots',5)+alertReserve-robots):0
+    var cap = Math.min(absoluteCap+missingSiegeMortars+missingOccupation+frontlineDeficit+missingAdaptiveSupport,
       Math.round(selectedBaseCap * strength * cityMultiplier + (frontSector ? resistanceBonus : 0)))
+    if(frontSector)cap=Math.max(cap,Math.min(absoluteCap,
+      fdOptionNumber('frontlineMinimumRobots',5)+alertReserve))
     if(missingSiegeMortars>0)cap=Math.max(cap,Math.min(robots+missingSiegeMortars,absoluteCap+missingSiegeMortars))
     if(missingOccupation>0)cap=Math.max(cap,Math.min(robots+missingOccupation,absoluteCap+missingOccupation))
+    if(missingAdaptiveSupport>0)cap=Math.max(cap,robots+missingAdaptiveSupport)
 
     if (robots >= cap) return
     var selectedBatch = waveRole!=='gendarmerie' ? fdOptionNumber('frontSpawnBatch', fdConfig.spawnBatch) :
       Math.max(fdOptionNumber('gendarmerieSquadMinimumSize',2),fdOptionNumber('rearSpawnBatch',2))
     if(breakthroughSettings)selectedBatch+=breakthrough.phase==='assault'?breakthroughSettings.extraBatch:Math.max(1,Math.floor(breakthroughSettings.extraBatch/2))
     var wave = Math.min(selectedBatch, cap - robots,
-      Math.max(0,absoluteCap+missingSiegeMortars+missingOccupation-parentCounts[parentKey]))
+      Math.max(0,absoluteCap+missingSiegeMortars+missingOccupation+frontlineDeficit+missingAdaptiveSupport-parentCounts[parentKey]))
     if(wave<=0) return
     var squadTag=fdNewSquadTag(server,waveRole)
     var squadAnchor = null
@@ -2178,9 +2427,19 @@ function fdUpdateLocalFront(server) {
       var rareSupport = false
       var heavyArmor = false
       var ciwsSupport = false
+      var adaptiveHeavy = false
+      var adaptiveCiws = false
       var guaranteedMortar=missingSiegeMortars>0
       if (guaranteedMortar) {
         forcedType = 'crusty_chunks:mortarer'
+      } else if(missingVehicleHeavy || missingReactionHeavy) {
+        forcedType=fdRandomFrom(fdHeavyArmorEntities(),'crusty_chunks:decimator_hull')
+        heavyArmor=true
+        adaptiveHeavy=true
+      } else if(missingVehicleCiws) {
+        forcedType=String(fdConfig.ciwsEntity || 'crusty_chunks:ciws')
+        ciwsSupport=true
+        adaptiveCiws=true
       } else if(breakthroughHeavyMissing && i===0) {
         forcedType=fdRandomFrom(fdHeavyArmorEntities(),'crusty_chunks:decimator_hull')
         heavyArmor=true
@@ -2213,6 +2472,10 @@ function fdUpdateLocalFront(server) {
         if(guaranteedMortar)missingSiegeMortars--
         if(heavyArmor){parentHeavyCounts[parentKey]++;breakthroughHeavyMissing=false}
         if(ciwsSupport)parentCiwsCounts[parentKey]++
+        if(adaptiveHeavy){missingVehicleHeavy=false;missingReactionHeavy=false}
+        if(adaptiveCiws)missingVehicleCiws=false
+        if(vehicleThreat && adaptiveHeavy){vehicleThreat.heavyResponded=true;fdOpsDirty=true}
+        if(vehicleThreat && adaptiveCiws){vehicleThreat.ciwsResponded=true;fdOpsDirty=true}
       }
       if (rareSupport && spawnedAt) {
         fdCmd(server, `tag @e[type=${forcedType},tag=fd_robot,sort=nearest,limit=1,x=${spawnedAt.x},z=${spawnedAt.z},distance=..24] add fd_rare_support`)
@@ -2221,6 +2484,7 @@ function fdUpdateLocalFront(server) {
     }
   })
   fdSave(server)
+  fdOpsSave(server)
 }
 
 function fdInitialize(server) {
@@ -2263,7 +2527,9 @@ ServerEvents.tick(event => {
   if (fdTick % FD_CHECK_TICKS !== 0) return
 
   var server = event.server
+  fdCleanupTacticalMemory(server)
   fdBreakthroughTick(server)
+  fdRearAirRaidTick(server)
   // 0% freezes strategic borders without freezing battles. Other presets
   // consume the expansion clock proportionally and persist with the world.
   fdExpansionClock -= FD_CHECK_TICKS * fdWarPace(event.server) / 100
@@ -2288,6 +2554,10 @@ EntityEvents.death(event => {
   var sz = fdSZ(entity.z)
   if (!fdAllowedSector(sx, sz)) return
   fdBreakthroughRecordLoss(event.server,entity)
+  if(damageActor && fdIsDefenderEntity(damageActor)) {
+    fdRaiseResistance(event.server,sx,sz,1)
+    fdMobilizeReaction(event.server,sx,sz)
+  }
 
   var player = event.source && event.source.player ? event.source.player : null
   var loss = Number(fdConfig.controlLossPerRobotKill)
