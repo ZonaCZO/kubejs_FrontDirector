@@ -13,4 +13,14 @@ ServerEvents.recipes(event => {
   event.shapeless('create:blaze_burner', ['create:empty_blaze_burner',
     'minecraft:blaze_rod', 'minecraft:blaze_rod', 'minecraft:blaze_powder'])
     .id('kubejs:overworld_survival/blaze_burner')
+
+  // Decorative Nether block remains obtainable when the Nether is disabled.
+  event.shaped('minecraft:gilded_blackstone', [
+    'GGG',
+    'GBG',
+    'GGG'
+  ], {
+    G: 'minecraft:gold_nugget',
+    B: 'minecraft:blackstone'
+  }).id('kubejs:overworld_survival/gilded_blackstone')
 })
