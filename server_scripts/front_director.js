@@ -1086,6 +1086,47 @@ function fdAiActive(level,robot) {
   return false
 }
 
+// Aircraft are short local combat sorties, not persistent world travellers.
+// Removing them before they leave the players' loaded area avoids frozen planes
+// without creating moving chunk tickets or generating terrain off-screen.
+function fdManageAirSorties(server,level) {
+  var now=fdGameTime(server)
+  var lifetime=Math.max(20,fdOptionNumber('airSortieLifetimeSeconds',180)*20)
+  var range=Math.max(96,fdOptionNumber('airSortieDespawnDistanceBlocks',224))
+  var rangeSq=range*range
+  var players=level.players
+  for(var i=0;i<fdTrackedRobots.length;i++) {
+    var aircraft=fdTrackedRobots[i]
+    if(!aircraft || !aircraft.isAlive() || !fdIsAircraftType(fdEntityId(aircraft)))continue
+    var started=0
+    try {
+      started=Number(aircraft.persistentData.getLong('fd_air_sortie_started'))
+      if(started<=0) {
+        started=now
+        aircraft.persistentData.putLong('fd_air_sortie_started',now)
+      }
+    } catch(ignoredAirData) {
+      // tickCount still provides a local lifetime on versions where ForgeData
+      // is not exposed through KubeJS persistentData.
+      started=now-Math.max(0,Number(aircraft.tickCount || 0))
+    }
+
+    var nearPlayer=false
+    for(var p=0;p<players.size();p++) {
+      var dx=Number(players.get(p).x)-Number(aircraft.x)
+      var dz=Number(players.get(p).z)-Number(aircraft.z)
+      if(dx*dx+dz*dz<=rangeSq) {nearPlayer=true;break}
+    }
+    if(now-started<lifetime && nearPlayer && fdInWarArea(aircraft.x,aircraft.z))continue
+
+    // discard() is deliberate: no death animation, drops, kill score or front
+    // control change when a completed sortie leaves the operational area.
+    try {aircraft.discard()} catch(ignoredAirDiscard) {
+      try {aircraft.remove('discarded')} catch(ignoredAirRemove) {}
+    }
+  }
+}
+
 function fdMobileFrontUnit(robot) {
   var id=fdEntityId(robot)
   // Warium aircraft have their own flight controller. Giving them a ground
@@ -1590,6 +1631,7 @@ function fdCombatNetwork(server) {
 
   fdProcessVehicleDamage()
   fdDetectVehicleThreats(server,level,fdTrackedRobots,fdTrackedVehicles)
+  fdManageAirSorties(server,level)
 
   var robots = fdTrackedRobots
   var semSoldiers = fdTrackedSem
@@ -2292,6 +2334,41 @@ function fdResetWarning(context) {
   return 1
 }
 
+function fdDebugSpawnCommand(context,kind) {
+  var player=context.source.player
+  if(player==null)return 0
+  var server=context.source.server
+  if(!fdInitialized && !fdInitialize(server)) {
+    fdTellPlayer(server,player,'[DEBUG] Front Director не инициализирован. Проверь kubejs/server.log.','red')
+    return 0
+  }
+  if(!fdInWarArea(player.x,player.z)) {
+    fdTellPlayer(server,player,'[DEBUG] Встань внутри зоны боевых действий.','red')
+    return 0
+  }
+  if(fdInSafeZone(player.x,player.z)) {
+    fdTellPlayer(server,player,'[DEBUG] В безопасной зоне спавн запрещён. Выйди за её границу.','red')
+    return 0
+  }
+  var sx=fdSX(player.x),sz=fdSZ(player.z)
+  var debugTypes={
+    infantry:fdInfantryType(),
+    decimator:'crusty_chunks:decimator_hull',
+    prototype:'crusty_chunks:prototype_hull',
+    eradicator:'crusty_chunks:eradicator_hull'
+  }
+  var selected=String(kind || 'infantry')
+  var type=debugTypes[selected] || debugTypes.infantry
+  var spawned=fdSpawnRobot(server,fdWorld(server),sx,sz,{x:Math.floor(player.x),z:Math.floor(player.z)},type,'assault',fdNewSquadTag(server,'debug'))
+  if(spawned==null) {
+    fdTellPlayer(server,player,'[DEBUG] Робот не появился: нет подходящей открытой поверхности в загруженной зоне или сектор считается океаном.','red')
+    return 0
+  }
+  var heavy=fdIsHeavyArmorType(type)?' Тяжёлая сборка и установка головы запущены штатной процедурой Warium.':''
+  fdTellPlayer(server,player,'[DEBUG] Front Director создал '+type+' в зоне '+fdKey(sx,sz)+' около '+spawned.x+' '+spawned.z+'.'+heavy,'green')
+  return 1
+}
+
 ServerEvents.commandRegistry(event => {
   var Commands = event.commands
   event.register(
@@ -2302,6 +2379,13 @@ ServerEvents.commandRegistry(event => {
         return context.source.player == null ? 0 : fdOpenHq(context.source.server, context.source.player)
       }))
       .then(Commands.literal('map').executes(context => fdFrontMapCommand(context)))
+      .then(Commands.literal('debug')
+        .requires(source => source.hasPermission(2))
+        .then(Commands.literal('spawn')
+          .executes(context => fdDebugSpawnCommand(context,'infantry'))
+          .then(Commands.literal('decimator').executes(context => fdDebugSpawnCommand(context,'decimator')))
+          .then(Commands.literal('prototype').executes(context => fdDebugSpawnCommand(context,'prototype')))
+          .then(Commands.literal('eradicator').executes(context => fdDebugSpawnCommand(context,'eradicator')))))
       .then(Commands.literal('garrison')
         .executes(context => fdGarrisonCommand(context, 'deploy'))
         .then(Commands.literal('upgrade').executes(context => fdGarrisonCommand(context, 'upgrade')))
