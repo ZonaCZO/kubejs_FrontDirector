@@ -1,0 +1,16 @@
+{
+  "type": "create:mechanical_crafting",
+  "accept_mirrored": false,
+  "category": "misc",
+  "key": {
+    "I": {"item": "minecraft:iron_ingot"},
+    "S": {"item": "create:iron_sheet"},
+    "P": {"item": "minecraft:paper"},
+    "F": {"item": "minecraft:cooked_beef"},
+    "B": {"item": "minecraft:barrel"},
+    "R": {"item": "minecraft:redstone"}
+  },
+  "pattern": [" ISI ", "IPFPI", "SBRBS", "IPFPI", " ISI "],
+  "result": {"id": "kubejs:military_supply_crate", "count": 1},
+  "show_notification": true
+}

@@ -1,0 +1,106 @@
+{
+  "inherit": "lostcities:citystyle_border",
+  "style": "lcmt:standard_border",
+  "parkblocks": {
+    "grass": "x",
+    "elevation": "x",
+    "parkchance": 0.0,
+    "avoidfoliage": true,
+    "parkborder": false,
+    "parkelevation": false
+  },
+  "profile_overrides": {
+    "openLotParkChance": 0.0
+  },
+  "streetblocks": {
+    "width": 8,
+    "border": "y",
+    "wall": "w",
+    "street": "S",
+    "streetbase": "b",
+    "streetvariant": "B",
+    "parts": {
+      "full": [
+        "lcmt:street/street_full_base"
+      ],
+      "straight": [
+        "lcmt:street/street_straight_base",
+        "lcmt:street/street_straight_alt_lamp",
+        "lcmt:street/street_straight_alt_lamp_bench",
+        "lcmt:street/street_straight_no_lamp",
+        "lcmt:street/street_straight_no_lamp_bench"
+      ],
+      "end": [
+        "lcmt:street/street_end_base",
+        "lcmt:street/street_end_no_lamp",
+        "lcmt:street/street_end_bench_1",
+        "lcmt:street/street_end_bench_2",
+        "lcmt:street/street_end_bench_trash_1",
+        "lcmt:street/street_end_bench_trash_2"
+      ],
+      "bend": [
+        "lcmt:street/street_bend_base",
+        "lcmt:street/street_bend_alt_lamp",
+        "lcmt:street/street_bend_alt_lamp_bench_1",
+        "lcmt:street/street_bend_alt_lamp_bench_2",
+        "lcmt:street/street_bend_alt_lamp_bench_trash_1",
+        "lcmt:street/street_bend_alt_lamp_bench_trash_2",
+        "lcmt:street/street_bend_no_lamp"
+      ],
+      "t": [
+        "lcmt:street/street_t_base",
+        "lcmt:street/street_t_bench",
+        "lcmt:street/street_t_alt_lamp",
+        "lcmt:street/street_t_no_lamp"
+      ],
+      "none": [
+        "lcmt:street/street_none_base",
+        "lcmt:street/street_none_alt_lamp",
+        "lcmt:street/street_none_no_lamp"
+      ],
+      "all": [
+        "lcmt:street/street_all_base",
+        "lcmt:street/street_all_no_lamp"
+      ],
+      "stair": [
+        "lcmt:street/street_stair"
+      ]
+    },
+    "largeparts": {
+      "full": [
+        "lcmt:street/street_large_full"
+      ],
+      "straight": [
+        "lcmt:street/street_large_straight",
+        "lcmt:street/street_large_straight_lamp_1"
+      ],
+      "end": [
+        "lcmt:street/street_large_end"
+      ],
+      "bend": [
+        "lcmt:street/street_large_bend",
+        "lcmt:street/street_large_bend_lamp_1"
+      ],
+      "t": [
+        "lcmt:street/street_large_t",
+        "lcmt:street/street_large_t_lamp_1"
+      ],
+      "none": [
+        "lcmt:street/street_large_none"
+      ],
+      "all": [
+        "lcmt:street/street_large_all",
+        "lcmt:street/street_large_all_lamp_1"
+      ],
+      "connector": [
+        "lcmt:street/street_large_connector"
+      ],
+      "stair": [
+        "lcmt:street/street_large_stair"
+      ]
+    }
+  },
+  "generalblocks": {
+    "leaves": "☘"
+  }
+}

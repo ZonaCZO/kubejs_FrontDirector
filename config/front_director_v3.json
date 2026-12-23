@@ -1,0 +1,160 @@
+{
+  "enabled": true,
+  "startPaused": true,
+  "useLostCities": false,
+  "defaultStateName": "State",
+  "sectorSize": 256,
+  "origins": [
+    { "name": "South", "x":-3567, "z": 2318 },
+    { "name": "North", "x":-3670, "z": 618 } 
+  ],
+  "warAreas": [
+  { "name": "Northwest Watch",    "x1": -14904, "z1": -12029, "x2": -6145, "z2": -5889 },
+  { "name": "Northern Line",      "x1":  -6144, "z1": -12029, "x2":  2815, "z2": -5889 },
+  { "name": "Northeast Watch",    "x1":   2816, "z1": -12029, "x2": 11656, "z2": -5889 },
+
+  { "name": "Western Corridor",   "x1": -14904, "z1":  -5888, "x2": -6145, "z2":   255 },
+  { "name": "Central Front",      "x1":  -6144, "z1":  -5888, "x2":  2815, "z2":   255 },
+  { "name": "Eastern Corridor",   "x1":   2816, "z1":  -5888, "x2": 11656, "z2":   255 },
+
+  { "name": "Southwest Line",     "x1": -14904, "z1":    256, "x2": -6145, "z2":  6581 },
+  { "name": "Southern Foothold",  "x1":  -6144, "z1":    256, "x2":  2815, "z2":  6581 },
+  { "name": "Southeast Line",     "x1":   2816, "z1":    256, "x2": 11656, "z2":  6581 }
+],
+  "safeZones": [
+    { "name": "Base", "x1": 255, "z1": 1080, "x2": 646, "z2": 1323 }
+  ],
+  "expansionIntervalMinutes": 2,
+  "sectorsAdvancedPerCycle": 3,
+  "expansionSourceControl": 70,
+  "expansionControlGain": 25,
+  "peakExpansionFactor": 0.35,
+  "riverExpansionFactor": 0.20,
+  "terrainPathPenalty": 500,
+  "supplyControlMinimum": 50,
+  "isolatedControlLossPerCycle": 8,
+  "liberationProtectionMinutes": 15,
+  "unopposedGainPerCheck": 1,
+  "aiCommandRadiusBlocks": 384,
+  "aiCommandIntervalTicks": 60,
+  "aiBatchSize": 16,
+  "aiAdvanceSpeed": 1.15,
+  "aiRallyEdgeFraction": 0.38,
+  "fullSafetyDistance": 8192,
+  "activeRadiusSectors": 0,
+  "spawnControlMinimum": 20,
+  "baseRobotCapPerSector": 18,
+  "frontRobotCapPerSector": 18,
+  "rearGarrisonCapPerSector": 4,
+  "absoluteRobotCapPerSector": 24,
+  "spawnBatch": 3,
+  "frontSpawnBatch": 3,
+  "rearSpawnBatch": 1,
+  "surfaceAttempts": 8,
+  "minimumSurfaceY": 50,
+  "maximumSurfaceY": 250,
+  "mortarChancePerUnit": 0.02,
+  "siegeMortarMinimum": 1,
+  "settlementCivilianMinimum": 3,
+  "settlementCivilianEntities": [
+    "minecraft:villager",
+    "slimpatch:male_villager",
+    "slimpatch:female_villager"
+  ],
+  "rareSupportChancePerUnit": 0.02,
+  "supportChancePerUnit": 0.15,
+  "aircraftSpawnHeight": 28,
+
+  "heavyArmorChancePerUnit": 0.03,
+  "heavyArmorMinimumControl": 55,
+  "heavyArmorMaxPerMajorSector": 1,
+
+  "frontlineMinimumRobots": 5,
+"frontlineReservePerAlert": 2,
+"resistanceAlertMaximum": 4,
+"resistanceAlertDecayMinutes": 8,
+"reactionMobilizeAlert": 3,
+"reactionCounterattackAlert": 4,
+"reactionMaximumUnits": 8,
+"reactionRearReserve": 2,
+"reactionDurationMinutes": 10,
+"reactionHeavyAtMaximumAlert": true,
+
+"rearAirRaidsEnabled": true,
+"rearAirRaidIntervalMinutes": 12,
+"rearAirRaidChance": 0.35,
+"rearAirRaidMaximumAircraft": 1,
+"rearAirRaidMinimumFrontDistance": 2,
+"rearAirRaidMaximumFrontDistance": 6,
+"rearAirRaidEntities": ["wariumce:reaper"],
+
+"scoutDroneEntities": ["wariumce:scout"],
+"scoutDesignationRange": 192,
+"scoutIntelSeconds": 45,
+"mortarDroneCorrectionRange": 256,
+"vehicleDetectionRange": 128,
+"vehicleResponseDelayMinimumSeconds": 60,
+"vehicleResponseDelayMaximumSeconds": 180,
+"vehicleThreatMemoryMinutes": 10,
+"vehicleResponseHeavyPerZone": 1,
+"vehicleResponseHeavyPerMajorSector": 3,
+"vehicleResponseCiwsPerZone": 1,
+"vehicleResponseCiwsPerMajorSector": 2,
+  
+  "defenderRecoveryPerCheck": 0.35,
+  "controlLossPerRobotKill": 3,
+  "playerKillMultiplier": 1.5,
+  "extraRobotsPerDefender": 0.75,
+  "resistanceCap": 6,
+  "garrisonEntity": "simpleenemymod:usunit",
+  "garrisonDefensePerSoldier": 3,
+  "commandoEntity": "simpleenemymod:pmcunit",
+  "commandoSize": 4,
+  "ciwsChancePerUnit": 0.02,
+  "ciwsMinimumControl": 60,
+  "ciwsMaxPerMajorSector": 1,
+  "ciwsEntity": "wariumce:ciws",
+
+  "economy": {
+    "garrison": {
+      "1": { "kubejs:military_supply_crate": 2 },
+      "2": { "kubejs:military_supply_crate": 3 },
+      "3": { "kubejs:military_supply_crate": 4 }
+    },
+    "commando": {
+      "1": { "kubejs:military_supply_crate": 4 }
+    }
+  },
+  "alliedEntities": [
+    "simpleenemymod:usunit",
+    "simpleenemymod:pmcunit",
+    "tacz_sewv:us_medic",
+    "tacz_sewv:us_engineer",
+    "tacz_sewv:us_combat_engineer"
+  ],
+  "rareSupportEntities": [
+    "wariumce:hunter",
+    "wariumce:reaper"
+  ],
+  "aircraftEntities": [
+    "wariumce:hunter",
+    "wariumce:reaper"
+  ],
+    "heavyArmorEntities": [
+    "wariumce:decimator",
+    "wariumce:prototype_eradicator",
+    "wariumce:eradicator"
+  ],
+  "robotEntities": [
+    "wariumce:striker",
+    "wariumce:striker",
+    "wariumce:rifler",
+    "wariumce:rifler",
+    "wariumce:worker",
+    "wariumce:breacher",
+    "wariumce:scout",
+    "wariumce:assassin",
+    "wariumce:commander",
+    "wariumce:mortarer"
+  ]
+}
