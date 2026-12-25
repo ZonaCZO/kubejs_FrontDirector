@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "dailyTicks": 24000,
+  "foodPerPerson": 1,
+  "medicinePerThousand": 20,
+  "fullThreshold": 75,
+  "surveyBatch": 16,
+  "surveyZoneLimit": 16384,
+  "effects": true,
+  "liberationBonus": 5,
+  "liberationCooldownDays": 3,
+  "multiplierPreview": true,
+  "minMultiplier": 0.5,
+  "maxMultiplier": 2.0,
+  "weights": {"loyalty": 0.4, "fear": 0.25, "fatigue": 0.2, "supply": 0.15}
+}
