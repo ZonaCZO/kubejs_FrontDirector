@@ -13,7 +13,7 @@ state86Register('12_administration', function(S86) {
 
 
 
-  S86.stateEdit = function(context,action,fn){if(!S86.adminReady())throw Error('administration disabled or storage not ready; /state storage init');var d=JSON.parse(JSON.stringify(S86.storage.data));S86.ensureAdmin(d);fn(d);S86.writeSnapshot(S86.storage,S86.auditedData(d,action,S86.actorOf(context),S86.storage.revision+1));S86.rebuildHomes();S86.operational('info',action,S86.actorOf(context),'revision='+S86.storage.revision)}
+  S86.stateEdit = function(context,action,fn){if(!S86.adminReady())throw Error('administration disabled or storage not ready; /state storage init');var d=JSON.parse(JSON.stringify(S86.storage.data));S86.ensureAdmin(d);fn(d);S86.writeSnapshot(S86.storage,S86.auditedData(d,action,S86.actorOf(context),S86.storage.revision+1));S86.rebuildHomes();S86.rebuildEnterpriseIndex();S86.operational('info',action,S86.actorOf(context),'revision='+S86.storage.revision)}
 
   S86.adminCommand = function(c,line){try{
       var a=String(line).trim().split(/\s+/),op=a.shift();var cap={name:'government.edit',flag:'government.edit',regime:'government.edit',capital:'government.edit',leader:'government.edit',region:'region.edit',governor:'region.edit',settlement:'settlement.edit',rename:'settlement.edit',bounds:'settlement.edit',affiliation:'settlement.edit',attach:'settlement.edit',ruins:'settlement.edit',role:'roles.assign',grant:'roles.assign',revoke:'roles.assign'}[op];
@@ -30,5 +30,5 @@ state86Register('12_administration', function(S86) {
       });S86.reply(c,'[86 State] '+op+' OK; revision='+S86.storage.revision);return 1
     }catch(e){S86.reply(c,'[86 State] '+e);return 0}}
 
-  S86.addStateCommands = function(root,event){var C=event.commands;if(!event.arguments||!event.arguments.GREEDY_STRING||typeof C.argument!=='function')return;var arg=event.arguments.GREEDY_STRING;function command(name,fn){return C.literal(name).then(C.argument('input',arg.create(event)).executes(function(c){return fn(c,String(arg.getResult(c,'input')))}))}root.then(C.literal('government').executes(S86.showState));root.then(command('admin',S86.adminCommand));root.then(command('citizen',S86.citizenCommand));root.then(command('population',S86.populationCommand));root.then(command('occupation',S86.occupationCommand));}
+  S86.addStateCommands = function(root,event){var C=event.commands;if(!event.arguments||!event.arguments.GREEDY_STRING||typeof C.argument!=='function')return;var arg=event.arguments.GREEDY_STRING;function command(name,fn){return C.literal(name).then(C.argument('input',arg.create(event)).executes(function(c){return fn(c,String(arg.getResult(c,'input')))}))}root.then(C.literal('government').executes(S86.showState));root.then(command('admin',S86.adminCommand));root.then(command('citizen',S86.citizenCommand));root.then(command('population',S86.populationCommand));root.then(command('occupation',S86.occupationCommand));root.then(command('economy',S86.economyCommand));}
 })

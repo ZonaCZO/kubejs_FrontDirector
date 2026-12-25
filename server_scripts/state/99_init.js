@@ -1,7 +1,7 @@
 // priority: -1000
 // 86 State — validate and assemble all modules before registering events.
 ;(function() {
-  var required = ["00_core","01_config","02_storage","03_log","04_permissions","05_scheduler","06_integrations","07_fd_bridge","08_diagnostics","10_government","11_citizenship","12_administration","13_settlements","20_population","21_infrastructure","22_supplies","23_mobilization","24_occupation","25_civilians_bridge"]
+  var required = ["00_core","01_config","02_storage","03_log","04_permissions","05_scheduler","06_integrations","07_fd_bridge","08_diagnostics","10_government","11_citizenship","12_administration","13_settlements","20_population","21_infrastructure","22_supplies","23_mobilization","24_occupation","25_civilians_bridge","30_economy","31_budget","32_enterprises","33_warehouses","34_orders","35_inventory","36_economy_commands"]
   var S86 = {}
   try {
     if (state86RegistryError) throw Error(state86RegistryError)
@@ -21,6 +21,7 @@
           S86.setupScheduler()
           S86.setupIntegrations()
           S86.setupPopulation()
+          S86.setupEconomy()
           S86.status = 'ready'
           S86.rebuildHomes()
         }

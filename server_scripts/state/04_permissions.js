@@ -41,7 +41,7 @@ state86Register('04_permissions', function(S86) {
       return 1
     }
 
-  S86.stateCaps = ['government.edit','region.edit','settlement.edit','population.edit','roles.assign']
+  S86.stateCaps = ['government.edit','region.edit','settlement.edit','population.edit','roles.assign','economy.manage']
 
   S86.roleCaps = function(source){var u=S86.sourceUUID(source);if(!u||!S86.adminReady())return [];var d=S86.storage.data,g=d.government.state,p=d.players[u];if(!g||!p||!Array.isArray(p.roles))return [];var c=[];p.roles.forEach(function(r){if(S86.own(g.roles,r)&&Array.isArray(g.roles[r]))g.roles[r].forEach(function(k){if(S86.stateCaps.indexOf(k)>=0&&c.indexOf(k)<0)c.push(k)})});return c}
 

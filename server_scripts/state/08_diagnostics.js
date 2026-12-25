@@ -19,6 +19,7 @@ state86Register('08_diagnostics', function(S86) {
         add('scheduler',failed?'error':S86.scheduler.overruns?'warn':'ok','tasks='+S86.scheduler.tasks.length+' failed='+failed+' overruns='+S86.scheduler.overruns+' maxMs='+S86.scheduler.maxMs.toFixed(3))
         var unknown=S86.integrations.filter(function(i){return i.policy==='candidate' && i.adapter!=='module-disabled' && i.presence!=='detected'}).length
         add('integrations','info','candidates not detected/unknown='+unknown+'; external adapters not implemented')
+        if(S86.ecoReady()){var e=S86.eco({economy:Object.keys(S86.storage.data.economy).length?S86.storage.data.economy:{}}),pending=Object.keys(e.receipts).filter(function(k){return ['prepared','extracted'].indexOf(e.receipts[k].status)>=0}).length;add('economy',pending?'warn':'info','virtual ledger; unresolved receipts='+pending+'; physical intake='+S86.ecoRules.physicalIntake+'; Numismatics transfer not implemented')}
         var front=S86.frontStatus()
         add('front',front.mode==='ready'?'ok':front.mode==='module-disabled'?'info':'warn',front.mode+'; read-only')
       }

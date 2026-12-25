@@ -27,6 +27,7 @@ state86Register('02_storage', function(S86) {
         })
       }
       S86.validatePopData(data)
+      S86.validateEconomy(data)
       return data
     }
 
@@ -99,6 +100,7 @@ state86Register('02_storage', function(S86) {
           if(s.mode!=='recovery-required') throw new Error('no recoverable damaged slot')
           S86.writeSnapshot(s,S86.auditedData(s.data,'storage.'+action,actor,s.revision+1))
         }
+        if(action==='init'||action==='recover'){S86.rebuildEnterpriseIndex();S86.rebuildHomes();S86.ouClock=S86.scheduler.simulationTick}
         S86.operational('info','storage.'+action,actor,'revision='+s.revision)
         S86.reply(context,'[86 State] storage '+action+' OK; revision='+s.revision);return 1
       } catch(e) {S86.operational('error','storage.'+action,actor,e);S86.reply(context,'[86 State] '+e);return 0}
