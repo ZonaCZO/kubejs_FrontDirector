@@ -1,6 +1,6 @@
-// 86 State Core — blocks 1–7. No Front Director writes.
+// 86 State Core — blocks 1–9. No Front Director writes.
 ;(function () {
-  var version = '0.1.6'
+  var version = '0.1.8'
   var status = 'pending'
   var failure = ''
   var config = null
@@ -71,7 +71,7 @@
     return {time:Date.now(), level:level, action:clean(action,64), actor:clean(actor,128), detail:clean(detail,256)}
   }
   // Server-side capabilities. No government role grants until v0.2.
-  var adminCapabilities = ['core.status','config.read','modules.read','storage.status','storage.init','storage.save','storage.recover','log.recent','log.audit','permissions.read','scheduler.read','integrations.read']
+  var adminCapabilities = ['core.status','config.read','modules.read','storage.status','storage.init','storage.save','storage.recover','log.recent','log.audit','permissions.read','scheduler.read','integrations.read','bridge.read','diagnostics.read']
   function isOperator(source) {
     try { return !!source && source.hasPermission(2) === true } catch(e) { return false }
   }
@@ -312,6 +312,93 @@
     })
     return 1
   }
+  // Read only: never initialize FD, refresh its config, or mutate its state.
+  function frontStatus() {
+    if(status!=='ready') return {mode:'core-unavailable'}
+    if(!config.modules.occupation) return {mode:'module-disabled'}
+    try {
+      if(typeof fdControl!=='function' || typeof fdZoneSize!=='function' || typeof fdAllowedSector!=='function' || typeof fdInitialized==='undefined' || typeof fdConfig==='undefined') return {mode:'api-unavailable'}
+      if(!fdInitialized || !fdConfig || !fdConfig.enabled) return {mode:'front-not-ready'}
+      var size=number(fdZoneSize(),1,30000000,true,'front.zoneSize')
+      return {mode:'ready',zoneSize:size}
+    } catch(e) {return {mode:'probe-error'}}
+  }
+  function frontControlAt(dimension,x,z) {
+    var info=frontStatus()
+    if(info.mode!=='ready') return info
+    if(dimension!=='minecraft:overworld') return {mode:'unsupported-dimension'}
+    try {
+      number(x,-30000000,30000000,true,'front.x')
+      number(z,-30000000,30000000,true,'front.z')
+      var sx=Math.floor(x/info.zoneSize), sz=Math.floor(z/info.zoneSize)
+      if(!fdAllowedSector(sx,sz)) return {mode:'outside-war-area',sx:sx,sz:sz,zoneSize:info.zoneSize}
+      var control=number(fdControl(sx,sz),0,100,true,'front.control')
+      return {mode:'ready',sx:sx,sz:sz,zoneSize:info.zoneSize,robotControl:control}
+    } catch(e) {return {mode:'query-error'}}
+  }
+  function showBridge(context) {
+    var info=frontStatus()
+    reply(context,'[86 State] FD bridge='+info.mode+(info.zoneSize?'; zoneSize='+info.zoneSize:'')+'; read-only; 0 is not ownership')
+    return info.mode==='ready'?1:0
+  }
+  function showBridgeHere(context) {
+    try {
+      var player=context.source.getPlayer()
+      if(!player) {reply(context,'[86 State] player required');return 0}
+      var pos=player.blockPosition()
+      var dimension=String(player.level().dimension().location())
+      var result=frontControlAt(dimension,Number(pos.getX()),Number(pos.getZ()))
+      reply(context,'[86 State] FD '+JSON.stringify(result))
+      return result.mode==='ready'?1:0
+    } catch(e) {reply(context,'[86 State] player position unavailable');return 0}
+  }
+  // Read-only, on-demand diagnostics. Never repair, write, or scan the world.
+  function diagnosticReport() {
+    var checks=[]
+    function add(id, result, detail) { checks.push({id:id,result:result,detail:clean(detail,256)}) }
+    add('core',status==='ready'?'ok':status==='failed'?'error':'info',status+(failure?': '+failure:''))
+    if(status==='ready') {
+      add('config',config?'ok':'error',config?'validated profile='+config.profile:'missing runtime config')
+      if(!storage) add('storage','error','missing runtime storage')
+      else {
+        var mode=storage.mode
+        add('storage',mode==='ready'?'ok':mode==='blocked'?'error':'warn',mode+' revision='+storage.revision+' A='+storage.slots[0].kind+' B='+storage.slots[1].kind+' dirty='+storage.dirty+' (cached slot status)')
+        if(mode==='ready' || mode==='recovery-required') {
+          try {validateData(storage.data);add('schema','ok','in-memory sections valid')} catch(e) {add('schema','error',e)}
+        } else add('schema','info','no usable snapshot')
+      }
+      var failed=scheduler.tasks.filter(function(t){return t.failed}).length
+      add('scheduler',failed?'error':scheduler.overruns?'warn':'ok','tasks='+scheduler.tasks.length+' failed='+failed+' overruns='+scheduler.overruns+' maxMs='+scheduler.maxMs.toFixed(3))
+      var unknown=integrations.filter(function(i){return i.policy==='candidate' && i.adapter!=='module-disabled' && i.presence!=='detected'}).length
+      add('integrations','info','candidates not detected/unknown='+unknown+'; external adapters not implemented')
+      var front=frontStatus()
+      add('front',front.mode==='ready'?'ok':front.mode==='module-disabled'?'info':'warn',front.mode+'; read-only')
+    }
+    add('runtime','info','Minecraft interoperability requires in-game tests; no gameplay modules implemented')
+    var errors=checks.filter(function(c){return c.result==='error'}).length
+    var warnings=checks.filter(function(c){return c.result==='warn'}).length
+    return {version:version,status:status,errors:errors,warnings:warnings,checks:checks}
+  }
+  function showDiagnostics(context) {
+    var report=diagnosticReport()
+    reply(context,'[86 State '+report.version+'] diagnostics errors='+report.errors+' warnings='+report.warnings)
+    report.checks.forEach(function(c){reply(context,c.result.toUpperCase()+' '+c.id+': '+c.detail)})
+    return report.errors===0?1:0
+  }
+  function validateSnapshots(context) {
+    if(status!=='ready' || !storage){reply(context,'[86 State] storage unavailable');return 0}
+    // Explicit disk read only; never replace the in-memory state.
+    var slots=storage.paths.map(readSlot)
+    var valid=slots.filter(function(s){return s.kind==='valid'}).length
+    var conflict=valid===2 && slots[0].revision===slots[1].revision && slots[0].payload!==slots[1].payload
+    var bad=slots.some(function(s){return s.kind==='invalid'||s.kind==='unsupported'})
+    var activeMatches=storage.active<0 || (slots[storage.active].kind==='valid' && slots[storage.active].revision===storage.revision && slots[storage.active].payload===storage.slots[storage.active].payload)
+    var newest=0
+    slots.forEach(function(s){if(s.kind==='valid') newest=Math.max(newest,s.revision)})
+    var mismatch=!activeMatches || newest!==storage.revision
+    reply(context,'[86 State] disk validation A='+slots[0].kind+' B='+slots[1].kind+' valid='+valid+' conflict='+conflict+' runtimeMismatch='+mismatch+'; no changes made')
+    return valid>0 && !conflict && !bad && !mismatch?1:0
+  }
   function initialize(server) {
     if (status !== 'pending') return
     try {
@@ -346,6 +433,11 @@
     var Commands = event.commands
     event.register(Commands.literal('state')
       .requires(source => isOperator(source))
+       .then(Commands.literal('diagnostics').executes(guarded('diagnostics.read',showDiagnostics)))
+      .then(Commands.literal('validate').executes(guarded('diagnostics.read',validateSnapshots)))
+      .then(Commands.literal('bridge')
+        .then(Commands.literal('status').executes(guarded('bridge.read',showBridge)))
+        .then(Commands.literal('here').executes(guarded('bridge.read',showBridgeHere))))
       .then(Commands.literal('integrations').executes(guarded('integrations.read',showIntegrations)))
       .then(Commands.literal('scheduler').executes(guarded('scheduler.read',showScheduler)))
       .then(Commands.literal('permissions').executes(guarded('permissions.read',showPermissions)))
