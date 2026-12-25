@@ -1,6 +1,6 @@
-// 86 State Core — blocks 1–5. No Front Director writes.
+// 86 State Core — blocks 1–7. No Front Director writes.
 ;(function () {
-  var version = '0.1.4'
+  var version = '0.1.6'
   var status = 'pending'
   var failure = ''
   var config = null
@@ -71,7 +71,7 @@
     return {time:Date.now(), level:level, action:clean(action,64), actor:clean(actor,128), detail:clean(detail,256)}
   }
   // Server-side capabilities. No government role grants until v0.2.
-  var adminCapabilities = ['core.status','config.read','modules.read','storage.status','storage.init','storage.save','storage.recover','log.recent','log.audit','permissions.read']
+  var adminCapabilities = ['core.status','config.read','modules.read','storage.status','storage.init','storage.save','storage.recover','log.recent','log.audit','permissions.read','scheduler.read','integrations.read']
   function isOperator(source) {
     try { return !!source && source.hasPermission(2) === true } catch(e) { return false }
   }
@@ -224,6 +224,94 @@
       reply(context,'[86 State] storage '+action+' OK; revision='+s.revision);return 1
     } catch(e) {operational('error','storage.'+action,actor,e);reply(context,'[86 State] '+e);return 0}
   }
+  // Cooperative, server-thread scheduler. Each task must yield after bounded work.
+  var scheduler = {tick:0, simulationTick:0, tasks:[], cursor:0, runs:0, errors:0, overruns:0, lastMs:0, maxMs:0}
+  var clock = function(){return Date.now()}
+  function registerTask(id, interval, simulation, step) {
+    if(scheduler.tasks.length>=64 || scheduler.tasks.some(function(t){return t.id===id})) throw new Error('task limit or duplicate: '+id)
+    number(interval,1,72000,true,'task.interval')
+    if(typeof step!=='function') throw new Error('task step required')
+    scheduler.tasks.push({id:id,interval:interval,simulation:simulation,step:step,due:(simulation?scheduler.simulationTick:scheduler.tick)+interval,failed:false})
+  }
+  function flushDirty(reason) {
+    if(status!=='ready' || !storage || storage.mode!=='ready' || !storage.dirty) return false
+    writeSnapshot(storage,storage.data)
+    operational('info','storage.autosave','system',reason+' revision='+storage.revision)
+    return true
+  }
+  function setupScheduler() {
+    // Optional high-resolution clock; coarse clock fallback is still bounded by step count.
+    try { var System=Java.loadClass('java.lang.System'); var origin=Number(System.nanoTime()); if(isFinite(origin)) clock=function(){return (Number(System.nanoTime())-origin)/1000000} } catch(e) {}
+    registerTask('storage.autosave',config.performance.saveSeconds*20,false,function(){flushDirty('periodic');return true})
+  }
+  function schedulerTick(server) {
+    if(status!=='ready') return
+    scheduler.tick++
+    var simulate=config.simulateWithoutPlayers
+    if(!simulate) {try {simulate=server.getPlayerList().getPlayerCount()>0} catch(e) {simulate=false}}
+    if(simulate) scheduler.simulationTick+=config.simulationSpeed
+    var start=clock(), count=scheduler.tasks.length, examined=0, steps=0
+    while(examined<count && steps<16 && clock()-start<config.performance.budgetMs) {
+      var task=scheduler.tasks[scheduler.cursor]
+      scheduler.cursor=(scheduler.cursor+1)%count; examined++
+      var now=task.simulation?scheduler.simulationTick:scheduler.tick
+      if(task.failed || (task.simulation && (!simulate || !storage || storage.mode!=='ready')) || now<task.due) continue
+      steps++; scheduler.runs++
+      try {var complete=task.step(server) !== false; if(complete) task.due=now+task.interval}
+      catch(e) {task.failed=true;scheduler.errors++;operational('error','scheduler.task','system',task.id+': '+e)}
+    }
+    scheduler.lastMs=Math.max(0,clock()-start)
+    scheduler.maxMs=Math.max(scheduler.maxMs,scheduler.lastMs)
+    if(scheduler.lastMs>config.performance.budgetMs) scheduler.overruns++
+  }
+  function showScheduler(context) {
+    if(!config || status!=='ready'){reply(context,'[86 State] scheduler unavailable');return 0}
+    reply(context,'[86 State] tick='+scheduler.tick+'; simulationTick='+scheduler.simulationTick+'; budgetMs='+config.performance.budgetMs+'; runs='+scheduler.runs+'; errors='+scheduler.errors+'; overruns='+scheduler.overruns+'; lastMs='+scheduler.lastMs.toFixed(3)+'; maxMs='+scheduler.maxMs.toFixed(3))
+    reply(context,'[86 State] tasks='+scheduler.tasks.map(function(t){return t.id+':'+(t.failed?'failed':'scheduled')}).join(', '))
+    return 1
+  }
+  // Detection is not API verification. No external classes or gameplay calls.
+  var integrationCatalog = [
+    ['create','economy','candidate','create'],
+    ['numismatics','economy','candidate','numismatics'],
+    ['reborn','population','candidate','slimpatch'],
+    ['ctov','population','candidate','ctov'],
+    ['epic_villages','population','candidate',''],
+    ['without_honor','factions','candidate',''],
+    ['ftb_teams','administration','candidate','ftbteams'],
+    ['opac','administration','candidate','openpartiesandclaims'],
+    ['kubeui','','candidate','kubeui'],
+    ['expanded_logistics','economy','candidate',''],
+    ['numismatics_utils','economy','candidate',''],
+    ['armed_mobs','','standalone',''],
+    ['lost_cities','','standalone','lostcities'],
+    ['advanced_electricity','','standalone',''],
+    ['entityjs','','reserve','entityjs'],
+    ['sovereign_villages','','excluded','']
+  ]
+  var integrations = []
+  function setupIntegrations() {
+    integrations = integrationCatalog.map(function(row) {
+      var result={id:row[0],module:row[1],policy:row[2],modId:row[3],presence:'unknown',adapter:'not-implemented'}
+      if(row[2]!=='candidate') {result.adapter=row[2];return result}
+      if(row[1] && !config.modules[row[1]]) {result.adapter='module-disabled';return result}
+      if(!row[3]) return result
+      try {
+        if(typeof Platform!=='undefined' && typeof Platform.isLoaded==='function') {
+          result.presence=Platform.isLoaded(row[3])?'detected':'not-detected'
+        }
+      } catch(e) {result.presence='probe-error';operational('warn','integration.probe','system',row[0]+': '+e)}
+      return result
+    })
+  }
+  function showIntegrations(context) {
+    if(status!=='ready'){reply(context,'[86 State] integrations unavailable');return 0}
+    reply(context,'[86 State] integration candidates; presence does not verify API; no active adapters')
+    integrations.forEach(function(item) {
+      reply(context,item.id+': '+item.adapter+'; presence='+item.presence+(item.modId?' ('+item.modId+')':''))
+    })
+    return 1
+  }
   function initialize(server) {
     if (status !== 'pending') return
     try {
@@ -233,6 +321,8 @@
       } else {
         config = loadConfig(general)
         storage = loadStorage(server)
+        setupScheduler()
+        setupIntegrations()
         status = 'ready'
       }
       operational('info','core.initialize','system',version+' '+status)
@@ -247,11 +337,17 @@
     context.source.sendSystemMessage(Text.of(message))
   }
   ServerEvents.loaded(event => initialize(event.server))
-  ServerEvents.tick(event => { if (status === 'pending') initialize(event.server) })
+  ServerEvents.tick(event => { if (status === 'pending') initialize(event.server); schedulerTick(event.server) })
+  // Hook availability depends on the actual KubeJS build.
+  if (typeof ServerEvents.unloaded === 'function') ServerEvents.unloaded(event => {
+    try {flushDirty('shutdown')} catch(e) {operational('error','storage.shutdown','system',e)}
+  })
   ServerEvents.commandRegistry(event => {
     var Commands = event.commands
     event.register(Commands.literal('state')
       .requires(source => isOperator(source))
+      .then(Commands.literal('integrations').executes(guarded('integrations.read',showIntegrations)))
+      .then(Commands.literal('scheduler').executes(guarded('scheduler.read',showScheduler)))
       .then(Commands.literal('permissions').executes(guarded('permissions.read',showPermissions)))
       .then(Commands.literal('status').executes(guarded('core.status',context => {
         reply(context, '[86 State ' + version + '] ' + status + (failure ? ': ' + failure : ''))
