@@ -1,6 +1,6 @@
-// 86 State Core — blocks 1–3. No Front Director writes.
+// 86 State Core — blocks 1–4. No Front Director writes.
 ;(function () {
-  var version = '0.1.2'
+  var version = '0.1.3'
   var status = 'pending'
   var failure = ''
   var config = null
@@ -60,6 +60,46 @@
   // Two independently verified slots; never write over the active slot.
   var storage = null
   var sections = ['metadata','government','players','regions','settlements','politics','economy','enterprises','warehouses','factions','diplomacy','events']
+  // Bounded audit history in snapshots; operational diagnostics stay in RAM.
+  var auditLimit = 256
+  var runtimeLimit = 64
+  var runtimeLog = []
+  function clean(value, max) {
+    return String(value == null ? '' : value).replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, max)
+  }
+  function entry(level, action, actor, detail) {
+    return {time:Date.now(), level:level, action:clean(action,64), actor:clean(actor,128), detail:clean(detail,256)}
+  }
+  function actorOf(context) {
+    try { return clean(context.source.getTextName(),128) || 'unknown' } catch(e) { return 'unknown' }
+  }
+  function operational(level, action, actor, detail) {
+    var item=entry(level,action,actor,detail)
+    runtimeLog.push(item)
+    if(runtimeLog.length>runtimeLimit) runtimeLog.shift()
+    var line='[86 State] '+item.level+' '+item.action+' actor='+item.actor+' '+item.detail
+    if(level==='error') console.error(line); else console.info(line)
+  }
+  function auditedData(data, action, actor, revision) {
+    var copy=JSON.parse(JSON.stringify(data))
+    var history=copy.metadata.audit || []
+    if(!Array.isArray(history)) throw new Error('invalid audit history')
+    history.push(entry('info',action,actor,'committed revision='+revision))
+    copy.metadata.audit=history.slice(-auditLimit)
+    return copy
+  }
+  function showLog(context, persistent) {
+    var list=runtimeLog
+    if(persistent) {
+      if(!storage || !storage.data) {reply(context,'[86 State] audit unavailable');return 0}
+      list=storage.data.metadata.audit || []
+    }
+    reply(context,'[86 State] '+(persistent?'audit':'runtime')+' entries='+list.length+' (last 10)')
+    list.slice(-10).forEach(function(item) {
+      reply(context,clean(item.time,24)+' '+clean(item.level,12)+' '+clean(item.action,64)+' actor='+clean(item.actor,128)+' '+clean(item.detail,256))
+    })
+    return 1
+  }
   function checksum(text) {
     var h = 0
     for (var i = 0; i < text.length; i++) h = ((h << 5) - h + text.charCodeAt(i)) | 0
@@ -68,6 +108,18 @@
   function validateData(data) {
     object(data, 'storage.data')
     sections.forEach(function (name) { object(data[name], 'storage.data.' + name) })
+    var audit=data.metadata.audit
+    if(audit!==undefined) {
+      if(!Array.isArray(audit) || audit.length>auditLimit) fail('storage.data.metadata.audit','invalid audit list')
+      audit.forEach(function(item) {
+        object(item,'audit entry')
+        number(item.time,0,9007199254740991,true,'audit.time')
+        if(['info','error','warn'].indexOf(item.level)<0) fail('audit.level','invalid level')
+        ;[['action',64],['actor',128],['detail',256]].forEach(function(field) {
+          if(typeof item[field[0]]!=='string' || item[field[0]].length>field[1]) fail('audit.'+field[0],'invalid text')
+        })
+      })
+    }
     return data
   }
   function readSlot(path) {
@@ -118,6 +170,7 @@
   function storageAction(context, action) {
     if(status!=='ready' || !storage){reply(context,'[86 State] storage unavailable');return 0}
     var s=storage
+    var actor=actorOf(context)
     try {
       if(action==='status') {
         reply(context,'[86 State] storage='+s.mode+'; revision='+s.revision+'; A='+s.slots[0].kind+'; B='+s.slots[1].kind);return 1
@@ -127,16 +180,17 @@
         // Recheck disk before creating; prevents replacing files added since loading.
         if(s.paths.map(readSlot).some(function(x){return x.kind!=='missing'})) throw new Error('files changed; reload first')
         var data={}; sections.forEach(function(name){data[name]={}})
-        writeSnapshot(s,data)
+        writeSnapshot(s,auditedData(data,'storage.init',actor,s.revision+1))
       } else if(action==='save') {
         if(s.mode!=='ready') throw new Error('storage not ready')
-        writeSnapshot(s,s.data)
+        writeSnapshot(s,auditedData(s.data,'storage.'+action,actor,s.revision+1))
       } else if(action==='recover') {
         if(s.mode!=='recovery-required') throw new Error('no recoverable damaged slot')
-        writeSnapshot(s,s.data)
+        writeSnapshot(s,auditedData(s.data,'storage.'+action,actor,s.revision+1))
       }
+      operational('info','storage.'+action,actor,'revision='+s.revision)
       reply(context,'[86 State] storage '+action+' OK; revision='+s.revision);return 1
-    } catch(e) {console.error('[86 State] storage '+action+': '+e);reply(context,'[86 State] '+e);return 0}
+    } catch(e) {operational('error','storage.'+action,actor,e);reply(context,'[86 State] '+e);return 0}
   }
   function initialize(server) {
     if (status !== 'pending') return
@@ -149,12 +203,12 @@
         storage = loadStorage(server)
         status = 'ready'
       }
-      console.info('[86 State ' + version + '] ' + status)
+      operational('info','core.initialize','system',version+' '+status)
     } catch (error) {
       config = null
       failure = String(error)
       status = 'failed'
-      console.error('[86 State ' + version + '] initialization failed: ' + failure)
+      operational('error','core.initialize','system',failure)
     }
   }
   function reply(context, message) {
@@ -170,6 +224,9 @@
         reply(context, '[86 State ' + version + '] ' + status + (failure ? ': ' + failure : ''))
         return status === 'failed' ? 0 : 1
       }))
+      .then(Commands.literal('log')
+        .then(Commands.literal('recent').executes(c => showLog(c,false)))
+        .then(Commands.literal('audit').executes(c => showLog(c,true))))
       .then(Commands.literal('storage')
         .then(Commands.literal('status').executes(c => storageAction(c,'status')))
         .then(Commands.literal('init').executes(c => storageAction(c,'init')))
