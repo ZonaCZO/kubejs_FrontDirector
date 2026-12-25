@@ -43,7 +43,7 @@ state86Register('20_population', function(S86) {
         if(op==='init'){if(p)throw Error('already initialized');if(a.length!==5)throw Error('init <id> <maleWorkers> <femaleWorkers> <maleDependents> <femaleDependents> <capacity>');s.population=S86.newPopulation(a);return}
         if(!p)throw Error('population not initialized');
         if(op==='stock') S86.setStock(p,a)
-        else if(op==='indicator'||op==='capacity') S86.editIndicator(p,op,a)
+        else if(op==='indicator'||op==='capacity'){var before=p.indicators.infrastructure;S86.editIndicator(p,op,a);if(before<100&&p.indicators.infrastructure===100)S86.eventAdd(d,'infrastructure_restored','settlement',s.id,'Infrastructure restored',s.name,0,false)}
         else if(op==='link'||op==='unlink') S86.editResidentLink(d,p,id,op,a)
         else if(['mobilize','demobilize','loss'].indexOf(op)>=0) S86.editMobilization(d,s,p,op,a)
         else if(op==='migrate'){var target=S86.getPop(d,a[0]);if(target.id===id)throw Error('same settlement');S86.requireFree(s);S86.requireFree(target);k=a[1];n=S86.intArg(a[2],1,10000000);if(S86.cohorts.indexOf(k)<0||S86.freeCohort(p,k)<n)throw Error('insufficient free virtual residents');p[k]-=n;target.population[k]+=n}

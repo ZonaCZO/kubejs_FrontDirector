@@ -29,6 +29,9 @@ state86Register('02_storage', function(S86) {
       S86.validatePopData(data)
       S86.validateEconomy(data)
       S86.validatePolitics(data)
+      S86.validateFactions(data)
+      S86.validateDiplomacy(data)
+      S86.validateEvents(data)
       return data
     }
 

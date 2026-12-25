@@ -1,0 +1,32 @@
+Node.js v22.16.0 — mocked API
+Syntax: 40/40
+-- tests/administration.test.js
+12 tests passed
+-- tests/bridge.test.js
+10 tests passed
+-- tests/diagnostics.test.js
+10 tests passed
+-- tests/economy.test.js
+15 tests passed
+-- tests/factions-events-hq.test.js
+16 tests passed
+-- tests/hq-ui.test.js
+4 tests passed
+-- tests/integrations.test.js
+9 tests passed
+-- tests/logger.test.js
+10 tests passed
+-- tests/modular.test.js
+6 tests passed
+-- tests/permissions.test.js
+8 tests passed
+-- tests/politics.test.js
+22 tests passed
+-- tests/population.test.js
+18 tests passed
+-- tests/scheduler.test.js
+12 tests passed
+-- tests/storage.test.js
+14 tests passed
+Total: 166/166 mock tests
+Minecraft, dedicated server, TPS and Windows installer: not tested
