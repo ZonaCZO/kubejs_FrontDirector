@@ -20,6 +20,7 @@ state86Register('08_diagnostics', function(S86) {
         var unknown=S86.integrations.filter(function(i){return i.policy==='candidate' && i.adapter!=='module-disabled' && i.presence!=='detected'}).length
         add('integrations','info','candidates not detected/unknown='+unknown+'; external adapters not implemented')
         if(S86.ecoReady()){var e=S86.eco({economy:Object.keys(S86.storage.data.economy).length?S86.storage.data.economy:{}}),pending=Object.keys(e.receipts).filter(function(k){return ['prepared','extracted'].indexOf(e.receipts[k].status)>=0}).length;add('economy',pending?'warn':'info','virtual ledger; unresolved receipts='+pending+'; physical intake='+S86.ecoRules.physicalIntake+'; Numismatics transfer not implemented')}
+        if(S86.polReady()){var p=S86.polExisting(S86.storage.data);add('politics','info',p?'regime='+p.regime+'; laws='+Object.keys(p.laws).length+'; crises='+Object.keys(p.crises).length:'uninitialized; /state politics init')}
         var front=S86.frontStatus()
         add('front',front.mode==='ready'?'ok':front.mode==='module-disabled'?'info':'warn',front.mode+'; read-only')
       }

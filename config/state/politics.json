@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "partyLimit": 6,
+  "parliamentSeats": 100,
+  "councilSize": 5,
+  "parliamentTermDays": 30,
+  "headTermDays": 60,
+  "lawThreshold": 0.5,
+  "vetoThreshold": 0.6666666666666666,
+  "rejectedCooldownDays": 3,
+  "presidentialElections": true,
+  "dictatorParliament": false,
+  "crisesEnabled": true,
+  "crisisLimit": 8,
+  "crisisThreshold": 35,
+  "crisisRecovery": 55,
+  "crisisChance": 0.15,
+  "crisisCooldownDays": 5,
+  "propagandaEnabled": true,
+  "propagandaCooldownDays": 3,
+  "propagandaCostOU": 5,
+  "propagandaEffect": 3
+}
