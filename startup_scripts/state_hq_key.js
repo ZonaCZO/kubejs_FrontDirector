@@ -1,1 +1,1 @@
-if(typeof KeyBindEvents!=='undefined'&&Platform.isLoaded('kubeui'))KeyBindEvents.registry(function(event){event.register('state_open_headquarters','KEY_END').inGame()});
+if(typeof KeyBindEvents!=='undefined'&&Platform.isLoaded('kubeui'))KeyBindEvents.registry(function(event){event.register('state_open_headquarters','KEY_END').inGame();console.info('[86 State HQ] End binding registered v0.8.2')});

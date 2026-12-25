@@ -428,6 +428,9 @@ state86Register('70_hq', function(S86) {
   S86.hqLanguage=function(player){try{var l=String(player.persistentData.getString('front_language'));if(['ru','uk','en'].indexOf(l)>=0)return l}catch(ignored){}return 'ru'};
   S86.hqTr=function(lang,k){return lang!=='en'&&S86.own(words,k)?words[k][lang==='uk'?1:0]:String(k)};
   S86.hqOperator=function(player){try{return player.hasPermissions(2)===true}catch(e){return false}};
+  S86.hqNotice=function(player,message){try{player.tell('[86 State HQ] '+message)}catch(e){console.error('[86 State HQ] Chat reply failed: '+e)}};
+  S86.hqPlayerId=function(player){try{return S86.uuidOf(player.uuid)}catch(ignored){}return S86.playerUUID(player)};
+  S86.hqSourcePlayer=function(source){try{var p=source.player;if(p&&S86.hqPlayerId(p))return p}catch(ignored){}return source.getPlayer()};
   S86.hqText=function(v){return S86.clean(v,110)};
   S86.hqPage=function(player,page,offset,op){
     if(!S86.storageReady())throw Error('state storage unavailable');
@@ -484,29 +487,50 @@ state86Register('70_hq', function(S86) {
     if(!S86.own(words,key)){console.error('[86 State HQ] Page failed: '+S86.clean(error,180));key='Request failed; see server.log'}
     return {version:S86.version,language:lang,page:page,offset:offset,more:false,operator:op,rows:[tr('Error')+': '+tr(key)],error:true};
   };
+  S86.hqSendPacket=function(player,packet){
+    try{
+      if(typeof KubeUIActions==='undefined')throw Error('KubeUI unavailable');
+      // Match the existing Front Director transport, including the open flag.
+      KubeUIActions.openRemote(player,'state:hq',{open:true,payload:JSON.stringify(packet)});
+      console.info('[86 State HQ] Sent '+packet.page+'; error='+!!packet.error);return true;
+    }catch(e){console.error('[86 State HQ] Send failed: '+e);S86.hqNotice(player,S86.hqTr(S86.hqLanguage(player),'Request failed; see server.log'));return false}
+  };
   S86.hqSend=function(player,page,offset,op){
     var packet;
-    try{packet=S86.hqPage(player,page,offset,op)}catch(e){packet=S86.hqError(player,page,offset,op,e)}
-    try{
-      if(typeof Platform==='undefined'||!Platform.isLoaded('kubeui')||typeof KubeUIActions==='undefined')throw Error('KubeUI unavailable');
-      KubeUIActions.openRemote(player,'state:hq',{payload:JSON.stringify(packet)});
-      console.info('[86 State HQ] Sent '+page+'; error='+!!packet.error);return true;
-    }catch(e){console.error('[86 State HQ] Send failed: '+S86.clean(e,180));try{player.tell('[86 State HQ] '+S86.hqTr(S86.hqLanguage(player),String(e).indexOf('KubeUI unavailable')>=0?'KubeUI unavailable':'Request failed; see server.log'))}catch(ignored){}return false}
+    try{try{packet=S86.hqPage(player,page,offset,op)}catch(e){packet=S86.hqError(player,page,offset,op,e)}}catch(error){console.error('[86 State HQ] Payload failed: '+error);S86.hqNotice(player,'Payload failed; see server.log');return false}
+    if(S86.hqSendPacket(player,packet))return true;
+    // Read-only chat fallback, never reveal more than the authorized packet.
+    packet.rows.forEach(function(line){S86.hqNotice(player,line)});return false;
   };
-  S86.hqAllow=function(player){var id=S86.playerUUID(player);if(!id)return false;var now=Date.now(),prev=S86.hqRate[id];if(prev!==undefined&&now-prev<500)return false;if(Object.keys(S86.hqRate).length>=256){Object.keys(S86.hqRate).forEach(function(k){if(now-S86.hqRate[k]>60000)delete S86.hqRate[k]});if(!S86.own(S86.hqRate,id)&&Object.keys(S86.hqRate).length>=256)return false}S86.hqRate[id]=now;return true};
-  S86.openHqCommand=function(c){try{var p=c.source.getPlayer();if(!p)throw Error('player required');if(!S86.hqAllow(p))return 0;console.info('[86 State HQ] Command request');return S86.hqSend(p,'overview',0,S86.isOperator(c.source))?1:0}catch(e){S86.reply(c,String(e));return 0}};
+  S86.hqAllow=function(player){var id=S86.hqPlayerId(player);if(!id){console.error('[86 State HQ] Player UUID unavailable');S86.hqNotice(player,'UUID unavailable; see server.log');return false}var now=Date.now(),prev=S86.hqRate[id];if(prev!==undefined&&now-prev<500)return false;if(Object.keys(S86.hqRate).length>=256){Object.keys(S86.hqRate).forEach(function(k){if(now-S86.hqRate[k]>60000)delete S86.hqRate[k]});if(!S86.own(S86.hqRate,id)&&Object.keys(S86.hqRate).length>=256){S86.hqNotice(player,'HQ busy');return false}}S86.hqRate[id]=now;return true};
+  S86.openHqCommand=function(c){try{console.info('[86 State HQ] Command request');var p=S86.hqSourcePlayer(c.source);if(!p)throw Error('player required');if(!S86.hqAllow(p)){S86.reply(c,'[86 State HQ] Request not accepted; retry or see server.log');return 0}return S86.hqSend(p,'overview',0,S86.isOperator(c.source))?1:0}catch(e){console.error('[86 State HQ] Command failed: '+e);S86.reply(c,String(e));return 0}};
+  S86.debugHqCommand=function(c){
+    try{var p=S86.hqSourcePlayer(c.source);if(!p)throw Error('player required');
+      if(!S86.hqAllow(p)){S86.reply(c,'[86 State HQ] Debug request not accepted; retry or see server.log');return 0}
+      var lang=S86.hqLanguage(p),line=lang==='uk'?'Перевірка інтерфейсу':lang==='en'?'Interface test':'Проверка интерфейса';
+      S86.reply(c,'[86 State HQ] 0.8.2 debug: server command OK; core='+S86.status+'; storage='+(S86.storage?S86.storage.mode:'none')+'; KubeUIActions='+typeof KubeUIActions);
+      console.info('[86 State HQ] Debug command received');
+      var ok=S86.hqSendPacket(p,{version:S86.version,language:lang,page:'overview',offset:0,more:false,operator:false,rows:[line],debug:true});
+      S86.reply(c,'[86 State HQ] debug remote send '+(ok?'OK (client rendering not confirmed)':'FAILED; see server.log'));
+      return ok?1:0;
+    }catch(e){console.error('[86 State HQ] Debug failed: '+e);S86.reply(c,String(e));return 0}
+  };
   S86.registerHqNetwork=function(){
-    if(typeof NetworkEvents==='undefined'||typeof NetworkEvents.dataReceived!=='function')return;
+    if(typeof NetworkEvents==='undefined'){console.error('[86 State HQ] NetworkEvents unavailable');return;}
+    // Event objects can be callable Java wrappers; don't rely on typeof === function.
     NetworkEvents.dataReceived('state:hq_request',function(e){
       try{
-        if(!e.player||!S86.hqAllow(e.player))return;
+        console.info('[86 State HQ] Network request received');
+        if(!e.player){console.error('[86 State HQ] Request has no player');return;}
+        if(!S86.hqAllow(e.player))return;
         var page=String(e.data.getString('page')),offsetText=String(e.data.getString('offsetText')||''),offset=offsetText?Number(offsetText):Number(e.data.getInt('offset'));
-        if(page.length>24||S86.hqPages.indexOf(page)<0||!isFinite(offset)||offset<0||offset>100000||Math.floor(offset)!==offset)return;
+        if(page.length>24||S86.hqPages.indexOf(page)<0||!isFinite(offset)||offset<0||offset>100000||Math.floor(offset)!==offset){console.info('[86 State HQ] Invalid request');return;}
         var language=String(e.data.getString('language')||'');
         if(['ru','uk','en'].indexOf(language)>=0)e.player.persistentData.putString('front_language',language);
         console.info('[86 State HQ] Network request '+page);
         S86.hqSend(e.player,page,offset,S86.hqOperator(e.player));
-      }catch(error){console.error('[86 State HQ] Network failed: '+S86.clean(error,180));try{e.player.tell('[86 State HQ] '+S86.hqTr(S86.hqLanguage(e.player),'Request failed; see server.log'))}catch(ignored){}}
-    })
+      }catch(error){console.error('[86 State HQ] Network failed: '+error);if(e.player)S86.hqNotice(e.player,S86.hqTr(S86.hqLanguage(e.player),'Request failed; see server.log'))}
+    });
+    console.info('[86 State HQ] Server listener registered v0.8.2');
   };
 })

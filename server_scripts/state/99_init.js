@@ -53,7 +53,7 @@
       try {S86.flushDirty('shutdown')} catch(e) {S86.operational('error','storage.shutdown','system',e)}
     })
 
-  S86.registerHqNetwork()
+  try { S86.registerHqNetwork() } catch(e) { console.error('[86 State HQ] Listener registration failed: '+e) }
   ServerEvents.commandRegistry(event => {
       var Commands = event.commands
       var commandRoot=Commands.literal('state')
