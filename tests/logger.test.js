@@ -8,7 +8,7 @@ function boot(world='world',enabled=true){
  const node=name=>({name,children:{},requires(fn){this.permission=fn;return this},then(n){this.children[n.name]=n;return this},executes(fn){this.run=fn;return this}});
  const server={getWorldPath:()=>P(world)};
  vm.runInNewContext(code,{console:{info(){},error(){}},Java:{loadClass:()=>({ROOT:'ROOT'})},JsonIO:{read:p=>{let v=JSON.parse(fs.readFileSync(path.join(__dirname,'../',p.replace('kubejs/',''))));if(p.endsWith('general.json'))v.enabled=enabled;return v},readJson:p=>{let v=files.get(String(p));return v===undefined?null:JSON.parse(v)},toString:JSON.stringify,parseRaw:JSON.parse,write:(p,v)=>{writes++;if(failWrite){files.set(String(p),'{');throw Error('disk error')}files.set(String(p),JSON.stringify(v))}},Text:{of:x=>x},ServerEvents:{loaded:f=>events.loaded=f,tick:f=>events.tick=f,commandRegistry:f=>f({commands:{literal:node},register:n=>root=n})}});
- events.tick({server}); const source={getTextName:()=>"GM\nTest",sendSystemMessage:m=>messages.push(m)};
+ events.tick({server}); const source={hasPermission:n=>n<=2,getTextName:()=>"GM\nTest",sendSystemMessage:m=>messages.push(m)};
  return {cmd:(...names)=>{let n=root;for(let x of names)n=n.children[x];return n.run({source})},last:()=>messages.at(-1),messages,tick:()=>events.tick({server}),permission:root.permission};
 }
 let n=0;function test(name,fn){fn();n++;console.log('PASS '+name)}

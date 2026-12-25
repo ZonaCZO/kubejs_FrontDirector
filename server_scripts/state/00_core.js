@@ -1,6 +1,6 @@
-// 86 State Core — blocks 1–4. No Front Director writes.
+// 86 State Core — blocks 1–5. No Front Director writes.
 ;(function () {
-  var version = '0.1.3'
+  var version = '0.1.4'
   var status = 'pending'
   var failure = ''
   var config = null
@@ -70,8 +70,40 @@
   function entry(level, action, actor, detail) {
     return {time:Date.now(), level:level, action:clean(action,64), actor:clean(actor,128), detail:clean(detail,256)}
   }
+  // Server-side capabilities. No government role grants until v0.2.
+  var adminCapabilities = ['core.status','config.read','modules.read','storage.status','storage.init','storage.save','storage.recover','log.recent','log.audit','permissions.read']
+  function isOperator(source) {
+    try { return !!source && source.hasPermission(2) === true } catch(e) { return false }
+  }
+  function can(source, capability) {
+    return adminCapabilities.indexOf(capability) !== -1 && isOperator(source)
+  }
   function actorOf(context) {
-    try { return clean(context.source.getTextName(),128) || 'unknown' } catch(e) { return 'unknown' }
+    var source=context.source
+    var name='unknown'
+    try { name=clean(source.getTextName(),80) || name } catch(e) {}
+    try {
+      var player=source.getPlayer()
+      if(player) {
+        var uuid=String(player.getUUID()).toLowerCase()
+        if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(uuid)) return 'player:'+uuid+' '+name
+      }
+    } catch(e) {}
+    return name // legacy label only, not an authenticated player UUID
+  }
+  function guarded(capability, fn) {
+    return function(context) {
+      if(!can(context.source,capability)) {
+        reply(context,'[86 State] permission denied')
+        return 0
+      }
+      return fn(context)
+    }
+  }
+  function showPermissions(context) {
+    reply(context,'[86 State] actor='+actorOf(context)+'; authority=OP2+; GM and government grants not enabled')
+    reply(context,'[86 State] capabilities='+adminCapabilities.join(', '))
+    return 1
   }
   function operational(level, action, actor, detail) {
     var item=entry(level,action,actor,detail)
@@ -219,28 +251,29 @@
   ServerEvents.commandRegistry(event => {
     var Commands = event.commands
     event.register(Commands.literal('state')
-      .requires(source => source.hasPermission(2))
-      .then(Commands.literal('status').executes(context => {
+      .requires(source => isOperator(source))
+      .then(Commands.literal('permissions').executes(guarded('permissions.read',showPermissions)))
+      .then(Commands.literal('status').executes(guarded('core.status',context => {
         reply(context, '[86 State ' + version + '] ' + status + (failure ? ': ' + failure : ''))
         return status === 'failed' ? 0 : 1
-      }))
+      })))
       .then(Commands.literal('log')
-        .then(Commands.literal('recent').executes(c => showLog(c,false)))
-        .then(Commands.literal('audit').executes(c => showLog(c,true))))
+        .then(Commands.literal('recent').executes(guarded('log.recent',c => showLog(c,false))))
+        .then(Commands.literal('audit').executes(guarded('log.audit',c => showLog(c,true)))))
       .then(Commands.literal('storage')
-        .then(Commands.literal('status').executes(c => storageAction(c,'status')))
-        .then(Commands.literal('init').executes(c => storageAction(c,'init')))
-        .then(Commands.literal('save').executes(c => storageAction(c,'save')))
-        .then(Commands.literal('recover').executes(c => storageAction(c,'recover'))))
-      .then(Commands.literal('config').executes(context => {
+        .then(Commands.literal('status').executes(guarded('storage.status',c => storageAction(c,'status'))))
+        .then(Commands.literal('init').executes(guarded('storage.init',c => storageAction(c,'init'))))
+        .then(Commands.literal('save').executes(guarded('storage.save',c => storageAction(c,'save'))))
+        .then(Commands.literal('recover').executes(guarded('storage.recover',c => storageAction(c,'recover')))))
+      .then(Commands.literal('config').executes(guarded('config.read',context => {
         if (!config) { reply(context, '[86 State] ' + status + (failure ? ': ' + failure : '')); return 0 }
         reply(context, '[86 State] profile=' + config.profile + '; simulateWithoutPlayers=' + config.simulateWithoutPlayers + '; simulationSpeed=' + config.simulationSpeed + '; performance=' + JSON.stringify(config.performance))
         return 1
-      }))
-      .then(Commands.literal('modules').executes(context => {
+      })))
+      .then(Commands.literal('modules').executes(guarded('modules.read',context => {
         if (!config) { reply(context, '[86 State] ' + status + (failure ? ': ' + failure : '')); return 0 }
         reply(context, '[86 State] configured flags only: ' + moduleNames.map(function (name) { return name + '=' + config.modules[name] }).join(', '))
         return 1
-      })))
+      }))))
   })
 })()
