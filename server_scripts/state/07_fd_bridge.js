@@ -26,6 +26,31 @@ state86Register('07_fd_bridge', function(S86) {
       } catch(e) {return {mode:'query-error'}}
     }
 
+  // KubeJS exposes Java getters as properties (including Level.dimension).
+  // Accept both ResourceLocation and ResourceKey; never guess overworld on failure.
+  S86.frontMember = function(obj,key) {
+      var v=obj[key];return typeof v==='function'?obj[key]():v;
+    }
+  S86.frontPlayerPosition = function(player) {
+      var level=S86.frontMember(player,'level'),dim=S86.frontMember(level,'dimension');
+      if(dim==null)throw Error('position unavailable');
+      var raw=String(dim),idPattern=/^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
+      if(!idPattern.test(raw)){
+        try{var location=S86.frontMember(dim,'location');if(location!=null)raw=String(location)}catch(ignored){}
+      }
+      if(!idPattern.test(raw)){
+        var match=/^ResourceKey\[minecraft:dimension \/ ([a-z0-9_.-]+:[a-z0-9_./-]+)\]$/.exec(raw);
+        if(match)raw=match[1];else throw Error('position unavailable');
+      }
+      var pos=S86.frontMember(player,'blockPosition'),x,z;
+      if(pos!=null){x=S86.frontMember(pos,'getX');z=S86.frontMember(pos,'getZ');if(x==null)x=S86.frontMember(pos,'x');if(z==null)z=S86.frontMember(pos,'z')}
+      if(x==null||z==null){x=S86.frontMember(player,'x');z=S86.frontMember(player,'z')}
+      if(x==null||z==null)throw Error('position unavailable');
+      x=Math.floor(Number(x));z=Math.floor(Number(z));
+      if(!isFinite(x)||!isFinite(z)||Math.abs(x)>30000000||Math.abs(z)>30000000)throw Error('position unavailable');
+      return {dimension:raw,x:x,z:z};
+    }
+
   S86.showBridge = function(context) {
       var info=S86.frontStatus()
       S86.reply(context,'[86 State] FD bridge='+info.mode+(info.zoneSize?'; zoneSize='+info.zoneSize:'')+'; read-only; 0 is not ownership')
@@ -34,11 +59,10 @@ state86Register('07_fd_bridge', function(S86) {
 
   S86.showBridgeHere = function(context) {
       try {
-        var player=context.source.getPlayer()
+        var player=S86.frontMember(context.source,'player')||context.source.getPlayer()
         if(!player) {S86.reply(context,'[86 State] player required');return 0}
-        var pos=player.blockPosition()
-        var dimension=String(player.level().dimension().location())
-        var result=S86.frontControlAt(dimension,Number(pos.getX()),Number(pos.getZ()))
+        var pos=S86.frontPlayerPosition(player)
+        var result=S86.frontControlAt(pos.dimension,pos.x,pos.z)
         S86.reply(context,'[86 State] FD '+JSON.stringify(result))
         return result.mode==='ready'?1:0
       } catch(e) {S86.reply(context,'[86 State] player position unavailable');return 0}

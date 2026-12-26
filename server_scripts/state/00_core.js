@@ -15,7 +15,7 @@ function state86Register(id, factory) {
   state86Factories[id] = factory
 }
 state86Register('00_core', function(S86) {
-  S86.version = '0.8.2'
+  S86.version = '0.8.6'
 
   S86.status = 'pending'
 
